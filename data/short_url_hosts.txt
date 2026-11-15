@@ -1,0 +1,18 @@
+# Curated list of commonly abused URL shorteners.
+bit.ly
+goo.gl
+tinyurl.com
+t.co
+ow.ly
+is.gd
+tiny.cc
+cutt.ly
+rebrand.ly
+bl.ink
+x.co
+rb.gy
+tiny.one
+lnkd.in
+s2r.co
+t.ly
+shorturl.at

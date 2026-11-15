@@ -1,0 +1,13 @@
+From: security@paypal.com
+To: user@example.com
+Subject: Urgent action required
+Reply-To: paypa1-security@outlook.com
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+Dear customer,
+
+URGENT! Your account has been locked. Verify your identity immediately.
+Click here: http://10.0.0.1/login
+
+Attached file: invoice.exe

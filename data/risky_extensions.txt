@@ -1,0 +1,15 @@
+# Common file extensions used in malicious or high-risk email attachments.
+.exe
+.js
+.jar
+.bat
+.scr
+.msi
+.vbs
+.cmd
+.lnk
+docm
+xlsm
+zip
+ps1
+hta
