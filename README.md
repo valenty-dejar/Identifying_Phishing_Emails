@@ -1,3 +1,6 @@
+<<<<<<< HEAD
+# Identifying_Phishing_Emails
+=======
 # Phishing Email Analyzer
 
 Local utility for triaging suspicious email messages in `.eml` format and classifying them by phishing risk using severity-based checks.
@@ -130,3 +133,4 @@ Findings:
 ```bash
 python3 -m pytest -q
 ```
+>>>>>>> e23675b (Initial commit)
