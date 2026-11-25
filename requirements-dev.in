@@ -1,0 +1,4 @@
+# Runtime dependencies plus test tools. Regenerate requirements-dev.lock with:
+#   python3 -m piptools compile --generate-hashes --strip-extras -o requirements-dev.lock requirements-dev.in
+-r requirements.in
+pytest>=8.3.0

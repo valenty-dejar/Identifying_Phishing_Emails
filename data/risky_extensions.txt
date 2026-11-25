@@ -8,8 +8,8 @@
 .vbs
 .cmd
 .lnk
-docm
-xlsm
-zip
-ps1
-hta
+.docm
+.xlsm
+.zip
+.ps1
+.hta

@@ -2,14 +2,6 @@ from pathlib import Path
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
-DEFAULT_THRESHOLD = 50
-
-DEFAULT_SIGNAL_SEVERITY = {
-    "hard": 3,
-    "medium": 2,
-    "soft": 1,
-}
-
 DEFAULT_URGENT_KEYWORDS = [
     "urgent",
     "immediately",
@@ -65,16 +57,16 @@ def _load_rule_list(filename: str, fallback: list[str]) -> list[str]:
 
 
 URGENT_KEYWORDS = _load_rule_list("urgency_keywords.txt", DEFAULT_URGENT_KEYWORDS)
-RISKY_EXTENSIONS = set(
-    _load_rule_list("risky_extensions.txt", sorted(DEFAULT_RISKY_EXTENSIONS))
-)
+# Extensions are normalized to ".ext" so "zip" in the data file cannot match "report.gzip".
+RISKY_EXTENSIONS = {
+    "." + ext.lower().lstrip(".")
+    for ext in _load_rule_list("risky_extensions.txt", sorted(DEFAULT_RISKY_EXTENSIONS))
+}
 SHORT_URL_HOSTS = set(
     _load_rule_list("short_url_hosts.txt", sorted(DEFAULT_SHORT_URL_HOSTS))
 )
 
 __all__ = [
-    "DEFAULT_THRESHOLD",
-    "DEFAULT_SIGNAL_SEVERITY",
     "URGENT_KEYWORDS",
     "RISKY_EXTENSIONS",
     "SHORT_URL_HOSTS",

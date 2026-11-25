@@ -1,0 +1,101 @@
+import re
+from typing import Any, Dict, List, Optional
+
+AUTH_METHODS = ("spf", "dkim", "dmarc")
+
+# Results that RFC 8601 defines for these methods; anything else is kept as-is and treated as a weak signal by the scorer.
+_RESULT_ALIASES = {"hardfail": "fail"}
+
+_RESINFO_RE = re.compile(r"^\s*(spf|dkim|dmarc)\s*=\s*([a-z]+)", re.IGNORECASE)
+
+# Remove RFC 5322 comments, nested ones included: "a (b (c) d) e" -> "a   e".
+# One pass with a depth counter. Quoted strings and backslash escapes are respected; an unclosed comment runs to the end of the value.
+def _strip_comments(value: str) -> str:
+    output = []
+    depth = 0
+    in_quotes = False
+    escaped = False
+    for char in value:
+        if escaped:
+            escaped = False
+            if depth == 0:
+                output.append(char)
+            continue
+        if char == "\\":
+            escaped = True
+            if depth == 0:
+                output.append(char)
+            continue
+        if depth == 0 and char == '"':
+            in_quotes = not in_quotes
+            output.append(char)
+            continue
+        if in_quotes:
+            output.append(char)
+            continue
+        if char == "(":
+            depth += 1
+            continue
+        if char == ")" and depth > 0:
+            depth -= 1
+            if depth == 0:
+                output.append(" ")
+            continue
+        if depth == 0:
+            output.append(char)
+    return "".join(output)
+
+
+def _normalize_result(result: str) -> str:
+    result = result.lower()
+    return _RESULT_ALIASES.get(result, result)
+
+
+# Parse one Authentication-Results header value (RFC 8601)
+def parse_authentication_results(value: str) -> Dict[str, str]:
+    if not value:
+        return {}
+
+    parts = _strip_comments(str(value)).split(";")
+    found: Dict[str, List[str]] = {}
+
+    # The first part is the authserv-id of the server that added the header.
+    for resinfo in parts[1:]:
+        match = _RESINFO_RE.match(resinfo)
+        if match:
+            method = match.group(1).lower()
+            found.setdefault(method, []).append(_normalize_result(match.group(2)))
+
+    results: Dict[str, str] = {}
+
+    for method, values in found.items():
+        results[method] = "pass" if "pass" in values else values[0]
+    return results
+
+
+# Received-SPF
+def parse_received_spf(value: str) -> Optional[str]:
+    if not value:
+        return None
+    match = re.match(r"\s*([a-z]+)", str(value), re.IGNORECASE)
+    return _normalize_result(match.group(1)) if match else None
+
+
+# Read the SPF/DKIM/DMARC verdicts that the receiving mail server recorded for this message.
+# Only the topmost header is trusted: it was added by the last hop.
+# Headers further down could have been written by the sender and forged.
+def parse_auth_results(message: Any) -> Dict[str, str]:
+    results = {method: "missing" for method in AUTH_METHODS}
+
+    auth_headers = message.get_all("Authentication-Results") or []
+    if auth_headers:
+        results.update(parse_authentication_results(auth_headers[0]))
+
+    if results["spf"] == "missing":
+        spf_headers = message.get_all("Received-SPF") or []
+        if spf_headers:
+            spf = parse_received_spf(spf_headers[0])
+            if spf:
+                results["spf"] = spf
+
+    return results

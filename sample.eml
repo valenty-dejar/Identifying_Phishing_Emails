@@ -1,4 +1,11 @@
-From: security@paypal.com
+Authentication-Results: mx.example.com;
+       spf=fail (mx.example.com: domain of security@paypal.com does not designate 203.0.113.45 as permitted sender) smtp.mailfrom=security@paypal.com;
+       dkim=none;
+       dmarc=fail (p=REJECT) header.from=paypal.com
+Received: from mail.attacker.example (unknown [203.0.113.45])
+       by mx.example.com with ESMTP id 4Xb2kL; Mon, 16 Nov 2026 10:25:00 +0000
+Date: Mon, 16 Nov 2026 10:25:00 +0000
+From: PayPal Security <security@paypal.com>
 To: user@example.com
 Subject: Urgent action required
 Reply-To: paypa1-security@outlook.com

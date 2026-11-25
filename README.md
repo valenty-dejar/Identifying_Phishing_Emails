@@ -10,12 +10,85 @@ The analyzer is intended for offline sample review rather than live mailbox moni
 
 ## Checks performed
 
-- SPF, DKIM, and DMARC validation
-- `From` vs `Reply-To` domain mismatch
-- suspicious or malformed URLs
+- SPF, DKIM, and DMARC results recorded by the receiving mail server in the `Authentication-Results` header (with `Received-SPF` as a fallback for SPF)
+- a DNS lookup for the sender organization's DMARC policy, only when the message carries no DMARC result
+- `From` header integrity: duplicate `From` headers, unparseable or multi-address `From`, display names that show another domain
+- `From` vs `Reply-To` organization mismatch, display-name addresses included (`PayPal <security@paypal.com>`)
+- suspicious or malformed URLs: dangerous schemes, raw IPs, lookalike domains, URL shorteners, and links that imitate the sender domain (`paypal.com.evil.ru`)
 - urgency and pressure phrases in the message body
-- risky attachments and malicious file types
-- external reputation checks for URLs that appear otherwise normal
+- risky attachments, including names disguised with trailing dots/spaces, invisible characters or text-direction overrides
+- domain reputation of links (VirusTotal) and IP reputation of the sending server (AbuseIPDB)
+
+Domains are compared by organization (`mail.paypal.com` and `www.paypal.com` both belong to `paypal.com`; `bank.co.uk` is one organization) using the Public Suffix List bundled with `tldextract`. No list is downloaded at runtime.
+
+### Authentication results
+
+Only the topmost `Authentication-Results` header is trusted: it is added by the last server that received the message. Headers further down could have been written by the sender.
+
+| Result | Severity |
+|---|---|
+| `pass` | no signal |
+| `fail` | hard |
+| `softfail`, `permerror` | medium |
+| `none`, `neutral`, `temperror`, header missing | soft |
+
+A message with no authentication headers at all (common for saved samples) gets a single soft signal and is not treated as phishing because of that.
+
+### URL signals
+
+| Case | Severity |
+|---|---|
+| `javascript:`, `data:`, `vbscript:`, `file:` scheme | hard |
+| raw IPv4 or IPv6 host | hard |
+| lookalike of the sender domain (`paypa1.com`) | hard |
+| sender domain embedded in a foreign host (`paypal.com.evil.ru`) | hard |
+| URL shortener, unusual scheme, URL without a host | medium |
+| sender brand on a foreign domain (`paypal-secure-login.ru`) | medium |
+| any other domain than the sender's | soft |
+| `mailto:`, `tel:`, relative links | ignored |
+
+### Sender and attachment signals
+
+| Case | Severity |
+|---|---|
+| more than one `From` header | hard |
+| `From` missing, unparseable, or with several addresses | medium |
+| `From` display name shows another domain (`"security@paypal.com" <x@evil.ru>`) | medium |
+| `Reply-To` unparseable | soft |
+| risky extension after normalization (`invoice.exe .`, `invoice.EXE::$DATA`, fullwidth `ｅｘｅ`) | hard |
+| text-direction override in an attachment name (`photo\u202egnp.js` shown as `photosj.png`) | hard |
+| hidden or trailing characters in an attachment name | medium |
+
+### External checks and privacy
+
+External lookups are designed so that the content of an email never leaves the machine:
+
+| Service | What is sent | What is never sent |
+|---|---|---|
+| VirusTotal | organizational domain of an `http(s)` link (`GET /domains/evil.example`) | URLs, paths, query strings, tokens; nothing is submitted for scanning, so VirusTotal never visits the link |
+| AbuseIPDB | public IP of the server that delivered the message (topmost `Received` header) | private, loopback, link-local and documentation IPs |
+| DNS | `_dmarc.<organizational domain>` of the sender | per-recipient subdomains; link domains are never resolved |
+
+- Internal names without a public suffix (`intranet.corp`, `host.local`) are never sent anywhere.
+- `mailto:`, `tel:` and relative links never reach external services.
+- Each domain and IP is looked up once per run. After a rate-limit (429) or rejected-key response, the service is not called again in that run.
+- HTTP redirects from the APIs are refused, so API keys cannot be forwarded to another host.
+- VirusTotal verdicts: 2+ engines flag the domain → hard; 1 engine or any "suspicious" verdict → medium; no report → soft.
+- `--offline` disables DNS and all external services.
+
+Domain reputation cannot catch a phishing page hosted on a reputable domain (shared documents on large cloud platforms, compromised legitimate sites); the local URL checks cover only part of that gap.
+
+### Report safety
+
+Everything in a report that comes from an email (URLs, domains, file names, header values, the date) is made safe to read:
+
+- **Defanged indicators**: URLs, domains and IPs are not clickable in viewers that auto-link them: `http://10.0.0.1/login` → `hxxp://10[.]0[.]0[.]1/login`.
+- **Escaped control characters**: newlines cannot add fake report lines and terminal escape sequences are not executed: a newline is shown as `\n`, ESC as `\x1b`.
+- **Invisible characters made visible**: text-direction overrides and zero-width characters are shown as escapes (`\u202e`, `\u200b`). Backslashes from the email are doubled (`\\`), so a literal `\u202e` typed in a message cannot imitate an escape.
+- **Truncated long values**: a value longer than 300 characters is cut with a marker: `data[:]text/html;base64,PHNj… [+48210 chars]`. Analysis always uses the full value.
+- **Internationalized domains** are followed by their punycode form, so lookalike letters stand out: `аpple[.]com (xn--pple-43d[.]com)`.
+
+`result["signals"]` keeps the raw, unmodified indicators for programmatic use. Code that prints them on its own must sanitize them itself, for example with `phishing_checker.report.sanitize()`.
 
 ## Verdict model
 
@@ -44,35 +117,65 @@ Final verdict:
 ```text
 .
 ├── main.py
-├── requirements.txt
+├── pyproject.toml
+├── requirements.in
+├── requirements.lock
+├── requirements-dev.in
+├── requirements-dev.lock
 ├── README.md
 ├── sample.eml
+├── sample_clean.eml
 ├── data/
 │   ├── urgency_keywords.txt
 │   ├── short_url_hosts.txt
 │   └── risky_extensions.txt
 ├── phishing_checker/
+│   ├── auth_checks.py
 │   ├── config.py
 │   ├── content_checks.py
-│   ├── dependencies.py
+│   ├── defang.py
 │   ├── dns_checks.py
+│   ├── domain_utils.py
+│   ├── limits.py
 │   ├── parser.py
 │   ├── reputation.py
 │   ├── report.py
 │   ├── scoring.py
 │   └── url_checks.py
 ├── tests/
-│   └── test_phishing_checker.py
-└── phishing_report.txt
+│   ├── conftest.py
+│   ├── test_limits.py
+│   ├── test_phishing_checker.py
+│   └── test_security.py
 ```
 
+The report is written to `phishing_report.txt` by default (ignored by git).
+
 ## Installation
+
+Python 3.12 or newer is recommended: the email parser handles untrusted input, and older versions no longer receive security fixes. Python 3.9+ still runs, with a warning.
+
+Dependencies are pinned to exact versions with hashes:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install --require-hashes -r requirements.lock          # runtime
+pip install --require-hashes -r requirements-dev.lock      # runtime + tests
 ```
+
+To change dependencies, edit `requirements.in` / `requirements-dev.in` and regenerate the lock files with `pip-tools` (the command is at the top of each `.in` file). Lock files are resolved for the Python version they were generated with; regenerate them after switching Python versions.
+
+### API keys
+
+External reputation checks are optional and read keys from environment variables only:
+
+```bash
+export VT_API_KEY=...          # VirusTotal domain reputation
+export ABUSEIPDB_API_KEY=...   # AbuseIPDB sending-server IP reputation
+```
+
+Without keys the analyzer runs local checks and reports `External intel unavailable` as a soft signal.
 
 ## Usage
 
@@ -94,6 +197,50 @@ Write output to a custom file:
 python3 main.py sample.eml --output phishing_report.txt
 ```
 
+Local checks only, with no DNS queries and no external services:
+
+```bash
+python3 main.py ./emails --offline
+```
+
+Check every link domain in VirusTotal, waiting between requests (free API key: 4 requests per minute):
+
+```bash
+python3 main.py ./emails --vt-wait
+```
+
+## Limits
+
+Limits keep one crafted message (or a huge folder) from stalling the analyzer. Everything below a limit is analyzed in full; anything above it is reported, both in the terminal and in the report, with the limit name, the measured value and the flag that raises it.
+
+| Limit | Default | When exceeded | Flag |
+|---|---|---|---|
+| Files per run | 20 | only the first 20 files are analyzed; the rest are listed in the report | `--max-files` |
+| File size | 50 MB | the file is not read; verdict `error (not analyzed)` | `--max-size` |
+| Text per text/plain or text/html part | 5 MB | only the beginning of the part is analyzed | `--max-text-part-size` |
+| Links per message | 1000 | only the first 1000 are checked | `--max-urls` |
+| Length of one link | 2048 characters | the link is not parsed | `--max-url-length` |
+| MIME parts per message | 500 | parts after the 500th are not analyzed | `--max-mime-parts` |
+| VirusTotal domains per message | 10 | the remaining domains are not looked up | `--max-vt-domains` |
+| Time for external lookups per message | 30 s | the remaining lookups are skipped | `--max-external-seconds` |
+| VirusTotal requests per run | 4 | the remaining domains are not looked up | `--vt-max-requests`, or `--vt-wait` |
+
+- Exceeding a content limit (text part size, links, link length, MIME parts) adds a medium signal, so a partially analyzed message is never reported as `clean`.
+- VirusTotal limits add a soft signal: they reflect the API quota, not the message.
+- Without `--vt-wait`, the most suspicious domains are looked up first (links that already raised a local signal); the sender's own domain is skipped when the message passed DMARC. Cached domains do not count against the budget.
+- With `--vt-wait`, every domain is looked up and requests are spaced to `--vt-rpm` (default 4 per minute); the expected waiting time is printed before the analysis starts.
+- A file that cannot be parsed is reported as `error (not analyzed)` with the reason; the other files are still analyzed.
+
+Example terminal output:
+
+```text
+Warning: Files per run: 22 found, limit 20 - only the first 20 files were analyzed (raise with --max-files)
+  2 file(s) were not analyzed; see the report for the list.
+Warning: limits exceeded in 2 of 20 file(s):
+  - big.eml: File size: 60.0 MB found, limit 50.0 MB - the file was not analyzed (raise with --max-size)
+  - links.eml: Links: 1500 found, limit 1000 - only the first 1000 were checked (raise with --max-urls)
+```
+
 ## Example output
 
 ```text
@@ -105,24 +252,31 @@ Risk level: High
 Severity summary:
 Hard signals:
 - SPF failed
+- DMARC failed
 - From and Reply-To domains do not match
-- Suspicious URL detected: http://10.0.0.1/login
-
+- URL points to a raw IP address: hxxp://10[.]0[.]0[.]1/login
 Medium signals:
-- Urgency keywords found: urgent, action required
+- Urgency keywords found: urgent, immediately, locked
+Soft signals:
+- DKIM result: none
 
 Findings:
 - SPF failed
+- DKIM result: none
+- DMARC failed
 - From and Reply-To domains do not match
-- Suspicious URL detected: http://10.0.0.1/login
-- Urgency keywords found: urgent, action required
+- URL points to a raw IP address: hxxp://10[.]0[.]0[.]1/login
+- Urgency keywords found: urgent, immediately, locked
 ```
+
+`sample_clean.eml` is a legitimate newsletter and is reported as `clean`.
 
 ## Limitations
 
 - This does not monitor live mailboxes or real-time traffic.
 - It is designed for local email sample analysis and forensic triage.
-- External reputation checks require network access and valid API keys.
+- SPF/DKIM/DMARC are not re-verified cryptographically; the analyzer relies on the verdicts the receiving server wrote into `Authentication-Results`.
+- External reputation checks and the DMARC policy lookup require network access; reputation checks also need valid API keys.
 - Detection is heuristic and intended for triage, not final incident classification.
 
 ## Testing
@@ -130,4 +284,5 @@ Findings:
 ```bash
 python3 -m pytest -q
 ```
->>>>>>> e23675b (Initial commit)
+
+Tests never use the network: `tests/conftest.py` blocks sockets and name resolution and removes API keys from the environment, so any test that tries to reach an external service fails immediately.
