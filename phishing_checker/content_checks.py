@@ -1,7 +1,7 @@
 import re
 import unicodedata
 
-from phishing_checker.config import RISKY_EXTENSIONS, URGENT_KEYWORDS
+from phishing_checker.config import RISKY_EXTENSIONS, SUSPICIOUS_EXTENSIONS, URGENT_KEYWORDS
 
 # Characters that change the visual order of text. 
 # "invoice\u202egpj.exe" is displayed as "invoiceexe.jpg".
@@ -42,13 +42,24 @@ def normalize_attachment_name(name: str) -> str:
     return normalized.strip().rstrip(" .").strip()
 
 
-def has_risky_extension(name: str) -> bool:
+# "hard" for files that run code, "medium" for containers and web pages, None otherwise.
+def extension_level(name: str) -> str | None:
     lower_name = normalize_attachment_name(name).lower()
-    return any(lower_name.endswith(ext) for ext in RISKY_EXTENSIONS)
+    if any(lower_name.endswith(ext) for ext in RISKY_EXTENSIONS):
+        return "hard"
+    if any(lower_name.endswith(ext) for ext in SUSPICIOUS_EXTENSIONS):
+        return "medium"
+    return None
 
 
-def find_risky_attachments(attachments: list[str]) -> list[str]:
-    return [file_name for file_name in attachments if has_risky_extension(file_name)]
+# Attachments with a flagged extension: [(level, name), ...].
+def find_risky_attachments(attachments: list[str]) -> list[tuple[str, str]]:
+    found = []
+    for file_name in attachments:
+        level = extension_level(file_name)
+        if level:
+            found.append((level, file_name))
+    return found
 
 
 # Per-attachment findings: (severity, message, visible name).

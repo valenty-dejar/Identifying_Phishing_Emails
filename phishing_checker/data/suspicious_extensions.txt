@@ -1,0 +1,25 @@
+# Attachment extensions common in phishing but also in normal mail: reported as a medium signal.
+
+# Disk images that bypass Mark-of-the-Web
+.iso
+.img
+.vhd
+.vhdx
+
+# Archives that hide the real file from the mail filter
+.zip
+.rar
+.7z
+.cab
+.ace
+.arj
+
+# Local web pages: credential-phishing forms and HTML smuggling
+.html
+.htm
+.shtml
+.xhtml
+.svg
+
+# OneNote notebooks with embedded scripts or executables
+.one

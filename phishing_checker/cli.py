@@ -4,10 +4,6 @@ import os
 import sys
 from pathlib import Path
 
-if sys.version_info < (3, 11):
-    sys.exit("Python 3.11 or newer is required.")
-
-from phishing_checker.dns_checks import enrich_dns_metadata
 from phishing_checker.limits import DEFAULT_LIMITS, MB, AnalysisLimits, describe_limit, limit_exceeded
 from phishing_checker.parser import parse_email
 from phishing_checker.report import render_batch_report, render_report, sanitize
@@ -90,7 +86,6 @@ def load_email(path: str, limits: AnalysisLimits = DEFAULT_LIMITS):
 
 def score_parsed(path: str, parsed: dict, offline: bool = False, limits: AnalysisLimits = DEFAULT_LIMITS) -> dict:
     try:
-        enrich_dns_metadata(parsed, offline=offline)
         result = score_email(parsed, external_checks=not offline, limits=limits)
     except Exception as exc:  # one broken file must not stop the whole batch
         return error_result(path, f"analysis failed: {type(exc).__name__}: {exc}")
@@ -166,13 +161,16 @@ def build_limits(args) -> AnalysisLimits:
 # Returns the process exit code: 0 on success, 2 when the input or output path cannot be used.
 def main(argv=None) -> int:
     defaults = DEFAULT_LIMITS
-    parser = argparse.ArgumentParser(description="Check one or many email files for phishing indicators.")
+    parser = argparse.ArgumentParser(
+        prog="phishing-check",
+        description="Check one or many email files for phishing indicators.",
+    )
     parser.add_argument("paths", nargs="+", help="One or more .eml files or directories with .eml files")
     parser.add_argument("--output", default="phishing_report.txt", help="Path to the output text file")
     parser.add_argument(
         "--offline",
         action="store_true",
-        help="Local checks only: no DNS queries and no external reputation services",
+        help="Local checks only: no external reputation services",
     )
     limits_group = parser.add_argument_group("limits")
     limits_group.add_argument("--max-files", type=_positive_int, default=defaults.max_files,
@@ -235,7 +233,3 @@ def main(argv=None) -> int:
     for line in terminal_warnings(results, run_limits, skipped_files):
         print(line, file=sys.stderr)
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

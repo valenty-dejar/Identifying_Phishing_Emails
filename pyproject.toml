@@ -7,10 +7,22 @@ requires-python = ">=3.11"
 # Version ranges for direct dependencies. Exact pinned versions with hashes
 # live in requirements.lock / requirements-dev.lock.
 dependencies = [
-    "dnspython>=2.6.1",
     "beautifulsoup4>=4.12.3",
     "tldextract>=5.1",
 ]
+
+[project.scripts]
+phishing-check = "phishing_checker.cli:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["phishing_checker"]
+
+[tool.setuptools.package-data]
+phishing_checker = ["data/*.txt"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.3.0"]

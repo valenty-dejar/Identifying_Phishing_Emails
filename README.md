@@ -11,7 +11,6 @@ The analyzer is intended for offline sample review rather than live mailbox moni
 ## Checks performed
 
 - SPF, DKIM, and DMARC results recorded by the receiving mail server in the `Authentication-Results` header (with `Received-SPF` as a fallback for SPF)
-- a DNS lookup for the sender organization's DMARC policy, only when the message carries no DMARC result
 - `From` header integrity: duplicate `From` headers, unparseable or multi-address `From`, display names that show another domain
 - `From` vs `Reply-To` organization mismatch, display-name addresses included (`PayPal <security@paypal.com>`)
 - suspicious or malformed URLs: dangerous schemes, raw IPs, lookalike domains, URL shorteners, and links that imitate the sender domain (`paypal.com.evil.ru`)
@@ -67,14 +66,14 @@ External lookups are designed so that the content of an email never leaves the m
 |---|---|---|
 | VirusTotal | organizational domain of an `http(s)` link (`GET /domains/evil.example`) | URLs, paths, query strings, tokens; nothing is submitted for scanning, so VirusTotal never visits the link |
 | AbuseIPDB | public IP of the server that delivered the message (topmost `Received` header) | private, loopback, link-local and documentation IPs |
-| DNS | `_dmarc.<organizational domain>` of the sender | per-recipient subdomains; link domains are never resolved |
 
 - Internal names without a public suffix (`intranet.corp`, `host.local`) are never sent anywhere.
 - `mailto:`, `tel:` and relative links never reach external services.
 - Each domain and IP is looked up once per run. After a rate-limit (429) or rejected-key response, the service is not called again in that run.
 - HTTP redirects from the APIs are refused, so API keys cannot be forwarded to another host.
 - VirusTotal verdicts: 2+ engines flag the domain → hard; 1 engine or any "suspicious" verdict → medium; no report → soft.
-- `--offline` disables DNS and all external services.
+- No DNS queries are made: neither the sender domain nor link domains are ever resolved, so the owner of a domain cannot learn that a message is being analyzed.
+- `--offline` disables all external services.
 
 Domain reputation cannot catch a phishing page hosted on a reputable domain (shared documents on large cloud platforms, compromised legitimate sites); the local URL checks cover only part of that gap.
 
@@ -116,7 +115,6 @@ Final verdict:
 
 ```text
 .
-├── main.py
 ├── pyproject.toml
 ├── requirements.in
 ├── requirements.lock
@@ -125,16 +123,18 @@ Final verdict:
 ├── README.md
 ├── sample.eml
 ├── sample_clean.eml
-├── data/
-│   ├── urgency_keywords.txt
-│   ├── short_url_hosts.txt
-│   └── risky_extensions.txt
 ├── phishing_checker/
+│   ├── data/
+│   │   ├── urgency_keywords.txt
+│   │   ├── short_url_hosts.txt
+│   │   ├── risky_extensions.txt
+│   │   └── suspicious_extensions.txt
+│   ├── __main__.py
 │   ├── auth_checks.py
+│   ├── cli.py
 │   ├── config.py
 │   ├── content_checks.py
 │   ├── defang.py
-│   ├── dns_checks.py
 │   ├── domain_utils.py
 │   ├── limits.py
 │   ├── parser.py
@@ -155,13 +155,22 @@ The report is written to `phishing_report.txt` by default (ignored by git).
 
 Requires Python 3.11 or newer.
 
-Dependencies are pinned to exact versions with hashes:
+Dependencies are pinned to exact versions with hashes. Install them first, then the analyzer itself:
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install --require-hashes -r requirements.lock          # runtime
-pip install --require-hashes -r requirements-dev.lock      # runtime + tests
+pip install --require-hashes -r requirements.lock   # pinned dependencies
+pip install --no-deps .                              # installs the phishing-check command
+```
+
+`--no-deps` keeps pip from fetching unpinned dependency versions: they are already installed from the lock file.
+
+For development (tests, editable install):
+
+```bash
+pip install --require-hashes -r requirements-dev.lock
+pip install --no-deps -e .
 ```
 
 To change dependencies, edit `requirements.in` / `requirements-dev.in` and regenerate the lock files with `pip-tools` (the command is at the top of each `.in` file). Lock files are resolved for the Python version they were generated with; regenerate them after switching Python versions.
@@ -182,32 +191,34 @@ Without keys the analyzer runs local checks and reports `External intel unavaila
 Analyze one file:
 
 ```bash
-python3 main.py sample.eml
+phishing-check sample.eml
 ```
 
 Analyze multiple files or directories:
 
 ```bash
-python3 main.py ./emails ./more_emails
+phishing-check ./emails ./more_emails
 ```
 
 Write output to a custom file:
 
 ```bash
-python3 main.py sample.eml --output phishing_report.txt
+phishing-check sample.eml --output phishing_report.txt
 ```
 
-Local checks only, with no DNS queries and no external services:
+Local checks only, with no external services:
 
 ```bash
-python3 main.py ./emails --offline
+phishing-check ./emails --offline
 ```
 
 Check every link domain in VirusTotal, waiting between requests (free API key: 4 requests per minute):
 
 ```bash
-python3 main.py ./emails --vt-wait
+phishing-check ./emails --vt-wait
 ```
+
+`python3 -m phishing_checker` works the same way as `phishing-check`. Run `phishing-check --help` for all options.
 
 ## Limits
 
@@ -276,7 +287,7 @@ Findings:
 - This does not monitor live mailboxes or real-time traffic.
 - It is designed for local email sample analysis and forensic triage.
 - SPF/DKIM/DMARC are not re-verified cryptographically; the analyzer relies on the verdicts the receiving server wrote into `Authentication-Results`.
-- External reputation checks and the DMARC policy lookup require network access; reputation checks also need valid API keys.
+- External reputation checks require network access and valid API keys.
 - Detection is heuristic and intended for triage, not final incident classification.
 
 ## Testing

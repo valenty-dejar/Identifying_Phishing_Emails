@@ -1,8 +1,7 @@
 import pytest
 
-import phishing_checker.dns_checks as dns_checks
 from conftest import PROJECT_ROOT
-from main import collect_email_files
+from phishing_checker.cli import collect_email_files
 from phishing_checker.auth_checks import parse_authentication_results
 from phishing_checker.config import SHORT_URL_HOSTS
 from phishing_checker.domain_utils import check_reply_to_mismatch, extract_domain, registered_domain
@@ -216,26 +215,6 @@ def test_auth_pass_produces_no_auth_signals():
 
     assert result["verdict"] == "clean"
     assert result["reasons"] == []
-
-
-def test_missing_dmarc_policy_is_soft_signal():
-    email_data = {"from": "a@bank.example", "dmarc_policy": "missing"}
-
-    result = score_email(email_data)
-
-    assert result["verdict"] == "clean"
-    assert "Sender domain publishes no DMARC policy" in result["signal_summary"]["soft"]
-
-
-def test_dns_lookup_skipped_when_message_has_dmarc_result(monkeypatch):
-    calls = []
-    monkeypatch.setattr(dns_checks, "check_dmarc_policy", lambda domain: calls.append(domain) or "missing")
-
-    dns_checks.enrich_dns_metadata({"from": "a@bank.example", "dmarc": "pass"})
-    enriched = dns_checks.enrich_dns_metadata({"from": "a@bank.example", "dmarc": "missing"})
-
-    assert calls == ["bank.example"]
-    assert enriched["dmarc_policy"] == "missing"
 
 
 @pytest.mark.parametrize(

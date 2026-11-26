@@ -1,5 +1,4 @@
 # Direct runtime dependencies. Edit this file, then regenerate requirements.lock:
 #   python3 -m piptools compile --generate-hashes --strip-extras -o requirements.lock requirements.in
-dnspython>=2.6.1
 beautifulsoup4>=4.12.3
 tldextract>=5.1

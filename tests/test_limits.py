@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-import main
+import phishing_checker.cli as main
 import phishing_checker.reputation as reputation
 from conftest import PASSING_AUTH, FakeOpener, email_with_urls
 from phishing_checker.auth_checks import parse_authentication_results

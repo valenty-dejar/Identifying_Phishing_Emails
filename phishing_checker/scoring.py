@@ -49,6 +49,11 @@ EXTERNAL_SERVICE_SIGNALS = {
     "unauthorized": "VirusTotal rejected the API key; domains were not checked",
 }
 
+ATTACHMENT_EXTENSION_MESSAGES = {
+    "hard": "Risky attachment",
+    "medium": "Attachment type often used in phishing",
+}
+
 SENDER_IP_SIGNALS = {
     "malicious": ("hard", "Sending server IP is reported to AbuseIPDB as malicious"),
     "suspicious": ("medium", "Sending server IP is reported to AbuseIPDB as suspicious"),
@@ -140,10 +145,6 @@ def score_email(
         for method, result in auth.items():
             if result != "pass":
                 add_signal(AUTH_RESULT_SEVERITY.get(result, "soft"), _auth_reason(method, result))
-
-    # DNS hint, only collected when the message has no DMARC verdict of its own.
-    if email_data.get("dmarc_policy") == "missing":
-        add_signal("soft", "Sender domain publishes no DMARC policy")
 
     # Sender header checks. A From header that cannot be parsed must raise a signal:
     # otherwise every check that depends on the sender domain is silently skipped.
@@ -250,8 +251,9 @@ def score_email(
 
     # Attachments: risky file types and names disguised with hidden characters.
     attachments = email_data.get("attachments", [])
-    for name in find_risky_attachments(attachments):
-        add_signal("hard", "Risky attachment", visible_name(name))
+    for level, name in find_risky_attachments(attachments):
+        message = ATTACHMENT_EXTENSION_MESSAGES[level]
+        add_signal(level, message, visible_name(name))
     for level, message, shown_name in analyze_attachments(attachments):
         add_signal(level, message, shown_name)
 

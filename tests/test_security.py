@@ -3,8 +3,7 @@ import unicodedata
 
 import pytest
 
-import main
-import phishing_checker.dns_checks as dns_checks
+import phishing_checker.cli as main
 import phishing_checker.reputation as reputation
 from conftest import PASSING_AUTH, PROJECT_ROOT, NetworkAccessError, email_with_urls, vt_stats
 from phishing_checker.content_checks import find_risky_attachments, normalize_attachment_name
@@ -150,15 +149,63 @@ def test_report_contains_only_defanged_urls():
         "invoice.ex\u200be",  # zero-width space inside the extension
         "photo\u202egpj.exe",
         "payload.ps1",
+        "update.msix",
+        "search.searchConnector-ms",
+        "budget.xll",
+        "invoice.html.exe",
     ],
 )
 def test_risky_attachment_names_are_detected(name):
-    assert find_risky_attachments([name]) == [name]
+    assert find_risky_attachments([name]) == [("hard", name)]
 
 
-@pytest.mark.parametrize("name", ["report.gzip", "invoice.pdf", "notes.txt"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "invoice.iso",
+        "Statement.IMG",
+        "notes.one",
+        "secure_message.html",
+        "fax.svg",
+        "docs.7z",
+        "archive.zip ",
+        "invoice.pdf.htm",
+    ],
+)
+def test_suspicious_attachment_names_are_medium(name):
+    assert find_risky_attachments([name]) == [("medium", name)]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["report.gzip", "invoice.pdf", "notes.txt", "report.docx", "table.xlsx", "photo.jpg", "page.htmlx", "logo.png"],
+)
 def test_safe_attachment_names_are_not_flagged(name):
     assert find_risky_attachments([name]) == []
+
+
+def test_attachment_extension_levels_set_the_verdict():
+    base = {"from": "a@shop.example", **PASSING_AUTH}
+
+    medium = score_email({**base, "attachments": ["statement.html"]})
+    hard = score_email({**base, "attachments": ["statement.html", "setup.exe"]})
+
+    assert medium["verdict"] == "suspicious"
+    assert 'Attachment type often used in phishing: "statement.html"' in medium["signal_summary"]["medium"]
+    assert hard["verdict"] == "phishing"
+    assert 'Risky attachment: "setup.exe"' in hard["signal_summary"]["hard"]
+
+
+def test_missing_rule_file_is_an_error(monkeypatch, tmp_path):
+    from phishing_checker import config
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    (tmp_path / "empty.txt").write_text("# only a comment\n", encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="missing or empty"):
+        config._load_extensions("missing.txt")
+    with pytest.raises(RuntimeError, match="missing or empty"):
+        config._load_extensions("empty.txt")
 
 
 def test_normalize_attachment_name():
@@ -313,28 +360,20 @@ def test_non_public_ips_are_not_sent_to_abuseipdb(opener, ip):
     assert opener.requests == []
 
 
-def test_dmarc_lookup_uses_only_organizational_domain(monkeypatch):
-    queried = []
-    monkeypatch.setattr(dns_checks, "_has_dmarc_record", lambda domain: queried.append(domain) or "present")
+def test_sender_domain_is_never_resolved(opener, monkeypatch):
+    calls = []
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: calls.append(args))
+    raw = "From: a@victim123.evil-domain.com\nSubject: hi\n\nhello\n"
+    monkeypatch.setattr(main, "read_email_file", lambda path: raw)
 
-    dns_checks.check_dmarc_policy("victim123.evil-domain.com")
-    dns_checks.check_dmarc_policy("mail.bank.co.uk")
+    result = main.analyze_email_file("case.eml", offline=False)
 
-    assert queried == ["evil-domain.com", "bank.co.uk"]
-
-
-def test_dmarc_lookup_skips_internal_domains(monkeypatch):
-    queried = []
-    monkeypatch.setattr(dns_checks, "_has_dmarc_record", lambda domain: queried.append(domain) or "present")
-
-    assert dns_checks.check_dmarc_policy("mail.company.local") == "unknown"
-    assert dns_checks.check_dmarc_policy("bank.example") == "unknown"
-    assert queried == []
+    assert result["verdict"] != "error"
+    assert calls == []
+    assert opener.requests == []
 
 
 def test_offline_mode_makes_no_external_calls(opener, monkeypatch):
-    queried = []
-    monkeypatch.setattr(dns_checks, "_has_dmarc_record", lambda domain: queried.append(domain) or "missing")
     raw = (
         "Received: from x ([8.8.8.8]) by mx.example.com\n"
         "From: a@evil-domain.com\nSubject: hi\n\nGo to https://evil-domain.com/login\n"
@@ -344,7 +383,6 @@ def test_offline_mode_makes_no_external_calls(opener, monkeypatch):
     result = main.analyze_email_file("case.eml", offline=True)
 
     assert opener.requests == []
-    assert queried == []
     assert not any("External intel" in reason for reason in result["reasons"])
 
 

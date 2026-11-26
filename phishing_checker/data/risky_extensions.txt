@@ -1,0 +1,55 @@
+# Attachment extensions that run code when opened: reported as a hard signal.
+
+# Windows executables and installers
+.exe
+.scr
+.com
+.pif
+.cpl
+.msi
+.msp
+.msc
+.dll
+.appx
+.msix
+.appinstaller
+
+# Scripts
+.bat
+.cmd
+.js
+.jse
+.vbs
+.vbe
+.wsf
+.wsh
+.ps1
+.psm1
+.hta
+.jar
+.jnlp
+
+# Shortcuts and Windows shell files that run commands or fetch remote content
+.lnk
+.url
+.scf
+.reg
+.inf
+.chm
+.library-ms
+.searchconnector-ms
+.settingcontent-ms
+
+# Office files with macros, add-ins and web queries
+.docm
+.dotm
+.xlsm
+.xltm
+.xlam
+.xll
+.pptm
+.potm
+.ppam
+.sldm
+.iqy
+.slk
