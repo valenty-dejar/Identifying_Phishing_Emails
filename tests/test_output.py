@@ -162,6 +162,15 @@ def test_pdf_shows_characters_missing_from_the_font_as_escapes():
     assert doc.safe("Срочно bönk 中文") == "Срочно bönk \\u4e2d\\u6587"
 
 
+def test_pdf_keeps_line_breaks_between_listed_values():
+    assert _Document().safe("hxxps://a[.]example/\nhxxps://b[.]example/") == "hxxps://a[.]example/\nhxxps://b[.]example/"
+
+
+def test_pdf_header_carries_the_generation_time():
+    assert _Document(generated_at=NOW).generated == "2026-11-26 15:30"
+    assert render_pdf_report(_result("sample.eml"), generated_at=NOW).startswith(b"%PDF-")
+
+
 def test_pdf_renders_hostile_values_without_errors():
     result = {
         "file": "x\u202egpj.exe\n- File: forged.eml",

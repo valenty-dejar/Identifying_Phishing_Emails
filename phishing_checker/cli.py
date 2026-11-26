@@ -267,7 +267,8 @@ def main(argv=None) -> int:
 
     single = len(results) == 1 and not run_limits
     reports = []
-    text_path, pdf_path = report_paths(args.output, args.pdf)
+    started = datetime.now()
+    text_path, pdf_path = report_paths(args.output, args.pdf, started)
     if single:
         reports.append((text_path, render_report(results[0]).encode("utf-8")))
     else:
@@ -275,7 +276,10 @@ def main(argv=None) -> int:
     if pdf_path:
         from phishing_checker.pdf_report import render_pdf_batch_report, render_pdf_report
 
-        pdf = render_pdf_report(results[0]) if single else render_pdf_batch_report(results, run_limits, skipped_files)
+        if single:
+            pdf = render_pdf_report(results[0], generated_at=started)
+        else:
+            pdf = render_pdf_batch_report(results, run_limits, skipped_files, generated_at=started)
         reports.append((pdf_path, pdf))
 
     if not args.force:
