@@ -4,8 +4,8 @@ import os
 import sys
 from pathlib import Path
 
-if sys.version_info < (3, 12):
-    sys.exit("Python 3.12 or newer is required.")
+if sys.version_info < (3, 11):
+    sys.exit("Python 3.11 or newer is required.")
 
 from phishing_checker.dns_checks import enrich_dns_metadata
 from phishing_checker.limits import DEFAULT_LIMITS, MB, AnalysisLimits, describe_limit, limit_exceeded

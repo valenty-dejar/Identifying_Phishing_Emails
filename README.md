@@ -153,7 +153,7 @@ The report is written to `phishing_report.txt` by default (ignored by git).
 
 ## Installation
 
-Requires Python 3.12 or newer.
+Requires Python 3.11 or newer.
 
 Dependencies are pinned to exact versions with hashes:
 

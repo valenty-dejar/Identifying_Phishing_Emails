@@ -3,7 +3,7 @@ name = "phishing-email-analyzer"
 version = "0.1.0"
 description = "Offline triage of suspicious .eml messages by phishing risk"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.11"
 # Version ranges for direct dependencies. Exact pinned versions with hashes
 # live in requirements.lock / requirements-dev.lock.
 dependencies = [
