@@ -1,0 +1,101 @@
+Phishing Email Analysis Report
+================================
+Total emails processed: 3
+With indicators: 2
+Clean: 1
+
+Emails with indicators:
+- sample.eml (4 hard, 1 medium, 1 soft)
+- sample_multilang.eml (5 hard, 7 medium, 2 soft)
+
+Clean emails:
+- sample_clean.eml
+
+Detailed results:
+- File: sample.eml
+  Received at: 2026-11-16T10:25:00+00:00
+  Result: indicators found (4 hard, 1 medium, 1 soft)
+
+  Indicators:
+  Hard:
+  - SPF failed
+  - DMARC failed
+  - From and Reply-To domains do not match
+  - URL points to a raw IP address: hxxp://10[.]0[.]0[.]1/login
+  Medium:
+  - Urgency keywords found (en): URGENT, locked, immediately
+  Soft:
+  - DKIM result: none
+
+  Artifacts:
+  Subject: Urgent action required
+  From: PayPal Security <security@paypal[.]com> (domain paypal[.]com)
+  Reply-To: paypa1-security@outlook[.]com (domain outlook[.]com)
+  Sending server IP: 203[.]0[.]113[.]45
+  Authentication: SPF fail, DKIM none, DMARC fail
+  Links (1):
+  - hxxp://10[.]0[.]0[.]1/login
+  Link domains: none
+  IP addresses in links (1):
+  - 10[.]0[.]0[.]1
+  Attachments: none
+
+- File: sample_clean.eml
+  Received at: 2026-11-17T08:00:00+00:00
+  Result: clean - no indicators found
+
+  Indicators:
+  - None: every check passed, the message is clean.
+
+  Artifacts:
+  Subject: Your weekly digest
+  From: GitHub <news@mail[.]github[.]com> (domain mail[.]github[.]com)
+  Reply-To: none
+  Sending server IP: unknown
+  Authentication: SPF pass, DKIM pass, DMARC pass
+  Links (2):
+  - hxxps://github[.]com/dashboard
+  - mailto[:]support@github.com
+  Link domains (1):
+  - github[.]com
+  Attachments: none
+
+- File: sample_multilang.eml
+  Received at: 2026-11-24T08:40:00+00:00
+  Result: indicators found (5 hard, 7 medium, 2 soft)
+
+  Indicators:
+  Hard:
+  - DMARC failed
+  - From and Reply-To domains do not match
+  - URL hides the IP address 192[.]168[.]1[.]1 in a numeric notation: hxxp://3232235777/login
+  - URL imitates the sender domain secure-bank[.]example: hxxps://secure-bank[.]example[.]login-check[.]example/verify
+  - Email asks for a password in an HTML form
+  Medium:
+  - SPF result: softfail
+  - Email contains an HTML form that submits data to: hxxps://collect[.]example/post
+  - Urgency keywords found (he): דחוף, חשבונך נחסם, לאמת את פרטיך, תוך 24 שעות
+  - Urgency keywords found (ar): عاجل, تأكيد حسابك, خلال ٢٤ ساعة
+  - Urgency keywords found (ru): Срочно, заблокирована
+  - Urgency keywords found (uk): Терміново, заблоковано
+  - Urgency keywords found (en): Urgent, verify now, locked
+  Soft:
+  - DKIM result: none
+  - URL points to a different domain than the sender: hxxps://collect[.]example/post
+
+  Artifacts:
+  Subject: חשבונך ננעל / تم تعليق حسابك
+  From: שירות לקוחות <alerts@secure-bank[.]example> (domain secure-bank[.]example)
+  Reply-To: help@support-desk[.]example (domain support-desk[.]example)
+  Sending server IP: 198[.]51[.]100[.]23
+  Authentication: SPF softfail, DKIM none, DMARC fail
+  Links (3):
+  - hxxp://3232235777/login
+  - hxxps://secure-bank[.]example[.]login-check[.]example/verify
+  - hxxps://collect[.]example/post
+  Link domains (2):
+  - secure-bank[.]example[.]login-check[.]example
+  - collect[.]example
+  IP addresses in links (1):
+  - 192[.]168[.]1[.]1
+  Attachments: none

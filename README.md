@@ -73,6 +73,12 @@ The report is always written as a text file. With `--pdf` the same content is al
 
 Everything taken from an email is made safe to read: URLs, domains and IPs are defanged (`hxxp://10[.]0[.]0[.]1/`), control and invisible characters are shown as escapes (`\n`, `\u202e`), long values are cut at 300 characters, and punycode domains are shown in both forms (`аpple[.]com (xn--pple-43d[.]com)`).
 
+A complete example report for the three sample messages (`sample.eml`, `sample_clean.eml` and the multilingual `sample_multilang.eml`) is in [`examples/example_report.pdf`](examples/example_report.pdf) and [`examples/example_report.txt`](examples/example_report.txt). It was generated with:
+
+```bash
+phishing-check sample.eml sample_clean.eml sample_multilang.eml --offline --pdf --output examples/example_report
+```
+
 Example (`sample.eml`):
 
 ```text
