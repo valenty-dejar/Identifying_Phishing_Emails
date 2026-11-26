@@ -20,7 +20,7 @@ from phishing_checker.domain_utils import (
 )
 from phishing_checker.limits import CONTENT_LIMITS, DEFAULT_LIMITS, AnalysisLimits, limit_exceeded
 from phishing_checker.reputation import check_abuseipdb, check_external_reputation, start_email_budget
-from phishing_checker.url_checks import classify_url, web_host
+from phishing_checker.url_checks import classify_url, link_text_mismatch, web_host
 
 # How each SPF/DKIM/DMARC result recorded by the receiving server maps to a severity.
 # "pass" produces no signal; results not listed here are treated as soft.
@@ -199,6 +199,24 @@ def score_email(
         if url_signal:
             level, message, indicator = url_signal
             add_signal(level, message, indicator, "url")
+    # Link text that shows one domain while the link opens another.
+    for text, href in email_data.get("anchors", []):
+        if len(href) > limits.max_url_length:
+            continue
+        mismatch = link_text_mismatch(text, href)
+        if mismatch:
+            level, message, indicator = mismatch
+            add_signal(level, message, indicator, "url")
+
+    # Forms and password fields: a legitimate email never asks for credentials in its body.
+    if email_data.get("password_field"):
+        add_signal("hard", "Email asks for a password in an HTML form")
+    for action in email_data.get("forms", []):
+        if action:
+            add_signal("medium", "Email contains an HTML form that submits data to", action, "url")
+        else:
+            add_signal("medium", "Email contains an HTML form")
+
     if long_urls:
         exceeded.append(limit_exceeded(
             "max_url_length", None, limits.max_url_length,

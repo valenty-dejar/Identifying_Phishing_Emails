@@ -1,8 +1,21 @@
+import re
 from difflib import SequenceMatcher
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from phishing_checker.config import SHORT_URL_HOSTS
-from phishing_checker.domain_utils import is_ip, normalize_host, organization_label, registered_domain
+from phishing_checker.defang import defang_domain
+from phishing_checker.domain_utils import (
+    display_name_foreign_domains,
+    has_mixed_script,
+    is_public_domain,
+    normalize_host,
+    normalize_ip,
+    numeric_ipv4,
+    organization_label,
+    registered_domain,
+    to_ascii_host,
+    to_unicode_host,
+)
 
 # Schemes that can execute code or embed content directly in the link.
 DANGEROUS_SCHEMES = {"javascript", "data", "vbscript", "file"}
@@ -72,26 +85,73 @@ def classify_url(url: str, sender_domain: str = "") -> UrlSignal:
     if not host:
         return "medium", "Malformed URL without a host", url
 
-    if is_ip(host):
+    if normalize_ip(host):
         return "hard", "URL points to a raw IP address", url
+    hidden_ip = numeric_ipv4(host)
+    if hidden_ip:
+        return "hard", f"URL hides the IP address {defang_domain(hidden_ip)} in a numeric notation", url
+
+    # "https://paypal.com@evil.ru/" opens evil.ru: everything before "@" is a user name.
+    if "@" in parsed.netloc:
+        userinfo = unquote(parsed.netloc.rpartition("@")[0])
+        if display_name_foreign_domains(userinfo, host):
+            return "hard", "URL shows a fake domain before '@'; the real destination is after it", url
+        return "medium", "URL contains a user name before the host", url
+
     if is_shortened_host(host):
         return "medium", "URL shortener hides the destination", url
 
-    if not sender_domain:
-        return None
+    # Punycode is compared in its readable form, so xn--pple-43d.com is seen as "аpple.com".
+    shown_host = to_unicode_host(host)
+    sender_org = registered_domain(to_unicode_host(sender_domain)) if sender_domain else ""
+    host_org = registered_domain(shown_host)
+    if sender_org:
+        if sender_org == host_org:
+            return None
+        if _embeds_domain(shown_host, sender_org):
+            return "hard", f"URL imitates the sender domain {sender_org}", url
+        if looks_like_similar_domain(host_org, sender_org):
+            return "hard", f"URL uses a lookalike of the sender domain {sender_org}", url
 
-    sender_org = registered_domain(sender_domain)
-    host_org = registered_domain(host)
-    if sender_org == host_org:
-        return None
+    if has_mixed_script(shown_host):
+        return "medium", f"URL domain mixes Latin with Cyrillic or Greek letters: {defang_domain(shown_host)}", url
 
-    if _embeds_domain(host, sender_org):
-        return "hard", f"URL imitates the sender domain {sender_org}", url
-    if looks_like_similar_domain(host_org, sender_org):
-        return "hard", f"URL uses a lookalike of the sender domain {sender_org}", url
+    if not sender_org:
+        return None
 
     brand = organization_label(sender_org)
-    if len(brand) >= MIN_BRAND_LABEL_LENGTH and brand in host:
+    if len(brand) >= MIN_BRAND_LABEL_LENGTH and brand in shown_host:
         return "medium", f"URL uses the sender brand '{brand}' on a foreign domain", url
 
     return "soft", "URL points to a different domain than the sender", url
+
+
+# Unicode-aware, so "аpple.com" with a Cyrillic "а" is read whole, not as "pple.com".
+_SHOWN_DOMAIN_RE = re.compile(r"(?:[\w-]+\.)+[^\W\d_]{2,}")
+
+
+# Domain that the visible text of a link presents as its destination: "https://bank.com/login",
+# "www.bank.com" or "bank.com". Only single-token texts count; "Visit our site" shows no domain.
+def shown_link_domain(text: str) -> str:
+    text = (text or "").strip()
+    if not text or any(char.isspace() for char in text):
+        return ""
+    if text.lower().startswith("www."):
+        text = "http://" + text
+    host = web_host(text)
+    if not host:
+        match = _SHOWN_DOMAIN_RE.search(text)
+        host = normalize_host(match.group(0)) if match else ""
+    return host if is_public_domain(to_ascii_host(host)) else ""
+
+
+# Link whose visible text shows one domain while the link opens another organization:
+# <a href="https://evil.ru/x">https://bank.com/login</a>.
+def link_text_mismatch(text: str, href: str) -> UrlSignal:
+    target = web_host(href or "")
+    shown = shown_link_domain(text)
+    if not target or not shown:
+        return None
+    if registered_domain(to_unicode_host(shown)) == registered_domain(to_unicode_host(target)):
+        return None
+    return "medium", f"Link text shows {defang_domain(shown)} but the link opens another domain", href

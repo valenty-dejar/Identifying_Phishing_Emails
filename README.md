@@ -13,7 +13,8 @@ The analyzer is intended for offline sample review rather than live mailbox moni
 - SPF, DKIM, and DMARC results recorded by the receiving mail server in the `Authentication-Results` header (with `Received-SPF` as a fallback for SPF)
 - `From` header integrity: duplicate `From` headers, unparseable or multi-address `From`, display names that show another domain
 - `From` vs `Reply-To` organization mismatch, display-name addresses included (`PayPal <security@paypal.com>`)
-- suspicious or malformed URLs: dangerous schemes, raw IPs, lookalike domains, URL shorteners, and links that imitate the sender domain (`paypal.com.evil.ru`)
+- suspicious or malformed URLs: dangerous schemes, raw and numeric IPs (`http://3232235777/`), fake domains before `@`, lookalike and mixed-alphabet domains (punycode included), URL shorteners, and links that imitate the sender domain (`paypal.com.evil.ru`)
+- HTML deception: link text that shows another domain than the link opens, forms, and password fields; links are taken from `<a>`, `<area>`, `<form action>`, frames and `<meta>` refresh redirects
 - urgency and pressure phrases in the message body
 - risky attachments, including names disguised with trailing dots/spaces, invisible characters or text-direction overrides
 - domain reputation of links (VirusTotal) and IP reputation of the sending server (AbuseIPDB)
@@ -39,12 +40,20 @@ A message with no authentication headers at all (common for saved samples) gets 
 |---|---|
 | `javascript:`, `data:`, `vbscript:`, `file:` scheme | hard |
 | raw IPv4 or IPv6 host | hard |
-| lookalike of the sender domain (`paypa1.com`) | hard |
+| IPv4 in a numeric, hex or octal notation that browsers accept (`3232235777`, `0x7f.1`, `0300.0250.1.1`) | hard |
+| a domain before `@` that is not the destination (`https://paypal.com@evil.ru/`) | hard |
+| lookalike of the sender domain (`paypa1.com`, punycode `xn--pple-43d.com` for `apple.com`) | hard |
 | sender domain embedded in a foreign host (`paypal.com.evil.ru`) | hard |
-| URL shortener, unusual scheme, URL without a host | medium |
+| password field in the HTML | hard |
+| URL shortener, unusual scheme, URL without a host, user name before the host | medium |
+| domain mixing Latin with Cyrillic or Greek letters (`pаypal.com` with a Cyrillic `а`) | medium |
+| link text shows another domain than the link opens (`<a href="https://evil.ru">https://bank.com</a>`) | medium |
+| HTML form in the message | medium |
 | sender brand on a foreign domain (`paypal-secure-login.ru`) | medium |
 | any other domain than the sender's | soft |
 | `mailto:`, `tel:`, relative links | ignored |
+
+Punycode domains are compared in their readable form. Link-text mismatches are medium, not hard, because newsletter click tracking also sends links through another domain.
 
 ### Sender and attachment signals
 

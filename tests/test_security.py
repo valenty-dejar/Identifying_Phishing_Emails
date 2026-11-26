@@ -8,10 +8,11 @@ import phishing_checker.reputation as reputation
 from conftest import PASSING_AUTH, PROJECT_ROOT, NetworkAccessError, email_with_urls, vt_stats
 from phishing_checker.content_checks import find_risky_attachments, normalize_attachment_name
 from phishing_checker.defang import defang_domain, defang_url, format_indicator
-from phishing_checker.domain_utils import analyze_address_header
+from phishing_checker.domain_utils import analyze_address_header, has_mixed_script, numeric_ipv4, to_unicode_host
 from phishing_checker.parser import extract_sender_ip, parse_email
 from phishing_checker.report import render_batch_report, render_report, sanitize
 from phishing_checker.scoring import score_email
+from phishing_checker.url_checks import classify_url, link_text_mismatch
 
 
 # --- Test isolation ---
@@ -561,3 +562,158 @@ def test_idn_domains_are_sent_to_virustotal_as_punycode(opener):
     score_email(email_with_urls(f"https://login.{IDN_HOST}/"))
 
     assert opener.urls == [reputation.VT_DOMAIN_ENDPOINT + "xn--pple-43d.com"]
+
+
+def test_punycode_lookalike_of_sender_is_hard():
+    signal = classify_url("http://xn--pple-43d.com/login", "apple.com")
+
+    assert signal[0] == "hard"
+    assert "lookalike of the sender domain apple.com" in signal[1]
+
+
+@pytest.mark.parametrize("url", [f"https://{IDN_HOST}/", "https://xn--pple-43d.com/", f"https://login.p{CYRILLIC_A}ypal.com/"])
+def test_mixed_script_domains_are_medium_without_sender(url):
+    signal = classify_url(url, "")
+
+    assert signal[0] == "medium"
+    assert "mixes Latin with Cyrillic or Greek" in signal[1]
+
+
+@pytest.mark.parametrize("url", ["https://пример.рф/", "https://xn--e1afmkfd.xn--p1ai/", "https://example.com/"])
+def test_single_script_domains_are_not_mixed(url):
+    assert classify_url(url, "") is None
+
+
+def test_to_unicode_host_decodes_punycode():
+    assert to_unicode_host("login.xn--pple-43d.com") == f"login.{IDN_HOST}"
+    assert to_unicode_host("xn--paypal-.com") == "xn--paypal-.com"  # decodes to ASCII: invalid IDNA
+    assert to_unicode_host("xn--zz.com") == "xn--zz.com"  # cannot be decoded
+    assert not has_mixed_script("пример.рф")
+    assert has_mixed_script(IDN_HOST)
+
+
+# --- Links that hide their destination ---
+
+@pytest.mark.parametrize(
+    "host, expected",
+    [
+        ("3232235777", "192.168.1.1"),
+        ("0xc0a80101", "192.168.1.1"),
+        ("0xC0.0xA8.1.1", "192.168.1.1"),
+        ("0300.0250.1.1", "192.168.1.1"),
+        ("192.168.257", "192.168.1.1"),
+        ("127.1", "127.0.0.1"),
+        ("0x7f.1", "127.0.0.1"),
+        ("192.168.1.1", ""),  # plain dotted form is handled as a normal IP
+        ("example.com", ""),
+        ("1.2.3.4.5", ""),
+        ("256.1.1.1", ""),
+        ("08.1.1.1", ""),  # not valid octal
+        ("4294967296", ""),
+        ("9" * 5000, ""),
+    ],
+)
+def test_numeric_ipv4(host, expected):
+    assert numeric_ipv4(host) == expected
+
+
+@pytest.mark.parametrize("url", ["http://3232235777/login", "http://0x7f.1/", "http://0300.0250.1.1/a"])
+def test_numeric_ip_hosts_are_hard(url):
+    signal = classify_url(url, "bank.com")
+
+    assert signal[0] == "hard"
+    assert "numeric notation" in signal[1]
+
+
+def test_numeric_ip_is_defanged_in_message():
+    signal = classify_url("http://3232235777/", "")
+
+    assert "192[.]168[.]1[.]1" in signal[1]
+
+
+@pytest.mark.parametrize(
+    "url, level",
+    [
+        ("http://paypal.com@evil.ru/login", "hard"),
+        ("http://paypal%2Ecom@evil.ru/login", "hard"),
+        ("http://www.paypal.com:443@evil.ru/", "hard"),
+        ("http://user@evil.ru/", "medium"),
+        ("http://evil.ru@evil.ru/", "medium"),
+    ],
+)
+def test_userinfo_before_host(url, level):
+    assert classify_url(url, "paypal.com")[0] == level
+
+
+def _html_email(html: str, sender: str = "news@bank.com") -> str:
+    return f"From: {sender}\nSubject: hi\nContent-Type: text/html; charset=utf-8\n\n{html}\n"
+
+
+def test_link_text_showing_another_domain_is_medium():
+    parsed = parse_email(_html_email('<a href="https://evil.ru/x">https://bank.com/login</a>'))
+    result = score_email(parsed, external_checks=False)
+
+    assert ("https://bank.com/login", "https://evil.ru/x") in parsed["anchors"]
+    assert "Link text shows bank[.]com but the link opens another domain: hxxps://evil[.]ru/x" in result["signal_summary"]["medium"]
+
+
+@pytest.mark.parametrize(
+    "text, href",
+    [
+        ("www.bank.com", "https://mail.bank.com/a"),  # same organization
+        ("Click here", "https://evil.ru/x"),  # no domain shown
+        ("Visit bank.com today", "https://track.example/x"),  # sentence, not a link label
+        ("support@bank.com", "mailto:support@bank.com"),  # not a web link
+        ("invoice", "https://evil.ru/x"),
+    ],
+)
+def test_link_text_without_mismatch(text, href):
+    assert link_text_mismatch(text, href) is None
+
+
+def test_link_text_mismatch_handles_punycode():
+    assert link_text_mismatch("apple.com", "https://xn--pple-43d.com/")[0] == "medium"
+    assert link_text_mismatch(f"{IDN_HOST}", "https://login.xn--pple-43d.com/") is None
+
+
+def test_form_action_is_extracted_and_flagged():
+    parsed = parse_email(_html_email('<form action="https://steal.ru/post"><input name="q"></form>'))
+    result = score_email(parsed, external_checks=False)
+
+    assert "https://steal.ru/post" in parsed["urls"]
+    assert parsed["forms"] == ["https://steal.ru/post"]
+    assert "Email contains an HTML form that submits data to: hxxps://steal[.]ru/post" in result["signal_summary"]["medium"]
+    assert result["verdict"] == "suspicious"
+
+
+def test_password_field_is_hard():
+    html = '<form><input type="text" name="u"><input type="PASSWORD" name="p"></form>'
+    result = score_email(parse_email(_html_email(html)), external_checks=False)
+
+    assert "Email asks for a password in an HTML form" in result["signal_summary"]["hard"]
+    assert "Email contains an HTML form" in result["signal_summary"]["medium"]
+    assert result["verdict"] == "phishing"
+
+
+def test_frames_image_maps_and_refresh_redirects_are_extracted():
+    html = (
+        '<meta http-equiv="Refresh" content="0; url=https://redirect.example/a">'
+        '<iframe src="https://frame.example/b"></iframe>'
+        '<map><area href="https://area.example/c"></map>'
+        '<img src="https://cdn.example/logo.png">'
+    )
+    parsed = parse_email(_html_email(html))
+
+    assert set(parsed["urls"]) == {"https://frame.example/b", "https://area.example/c", "https://redirect.example/a"}
+
+
+def test_html_part_is_parsed_once(monkeypatch):
+    import phishing_checker.parser as parser_module
+
+    calls = []
+    real = parser_module.BeautifulSoup
+    monkeypatch.setattr(parser_module, "BeautifulSoup", lambda *args, **kwargs: calls.append(1) or real(*args, **kwargs))
+
+    parse_email(_html_email('<p>Hello <a href="https://bank.com/">bank.com</a></p>'))
+
+    assert len(calls) == 1

@@ -1,5 +1,6 @@
 import ipaddress
 import re
+import unicodedata
 import warnings
 from email import policy
 from email.utils import parseaddr
@@ -36,6 +37,39 @@ def to_ascii_host(host: str) -> str:
             labels.append(label)
     return ".".join(labels)
 
+
+# Readable form of a punycode host: xn--pple-43d.com -> аpple.com (Cyrillic "а").
+# A label that cannot be decoded, or decodes to plain ASCII (invalid in IDNA: "xn--paypal-"
+# must not be shown as "paypal"), is kept as is.
+def to_unicode_host(host: str) -> str:
+    labels = []
+    for label in normalize_host(host).split("."):
+        if label.startswith("xn--"):
+            try:
+                decoded = label[4:].encode("ascii").decode("punycode")
+            except UnicodeError:
+                decoded = ""
+            if decoded and not decoded.isascii():
+                label = decoded
+        labels.append(label)
+    return ".".join(labels)
+
+
+# Scripts whose letters look alike: one label mixing them is a homograph ("pаypal" with a Cyrillic "а").
+_CONFUSABLE_SCRIPTS = {"LATIN", "CYRILLIC", "GREEK"}
+
+
+def has_mixed_script(host: str) -> bool:
+    for label in to_unicode_host(host).split("."):
+        scripts = {
+            unicodedata.name(char, "").split(" ")[0]
+            for char in label
+            if char.isalpha()
+        }
+        if len(scripts & _CONFUSABLE_SCRIPTS) > 1:
+            return True
+    return False
+
 # Extract the mail domain from an address header value.
 # Handles display names: 'PayPal <security@paypal.com>' -> 'paypal.com'
 # and the quoted-address trick: '"security@paypal.com" <x@evil.ru>' -> 'evil.ru'.
@@ -57,8 +91,43 @@ def normalize_ip(value: str) -> str:
         return ""
 
 
+_HEX_PART_RE = re.compile(r"0x[0-9a-f]*")
+_OCTAL_PART_RE = re.compile(r"0[0-7]+")
+_DECIMAL_PART_RE = re.compile(r"0|[1-9][0-9]*")
+
+
+# IPv4 written the way browsers still accept but people do not read as an address:
+# "3232235777", "0xc0a80001", "0300.0250.0.1", "192.168.1" -> "192.168.0.1".
+# Returns the dotted form, or "" when the host is not such an address (plain dotted IPs included).
+def numeric_ipv4(host: str) -> str:
+    host = normalize_host(host)
+    parts = host.split(".")
+    if not 1 <= len(parts) <= 4:
+        return ""
+    numbers = []
+    for part in parts:
+        if len(part) > 12:  # 0xffffffff, 037777777777 and 4294967295 all fit
+            return ""
+        if _HEX_PART_RE.fullmatch(part):
+            numbers.append(int(part[2:] or "0", 16))
+        elif _OCTAL_PART_RE.fullmatch(part):
+            numbers.append(int(part, 8))
+        elif _DECIMAL_PART_RE.fullmatch(part):
+            numbers.append(int(part))
+        else:
+            return ""
+    *head, last = numbers
+    if any(number > 255 for number in head) or last >= 256 ** (5 - len(numbers)):
+        return ""
+    value = last
+    for position, number in enumerate(head):
+        value += number << (8 * (3 - position))
+    address = str(ipaddress.IPv4Address(value))
+    return "" if address == host else address
+
+
 def is_ip(host: str) -> bool:
-    return bool(normalize_ip(host))
+    return bool(normalize_ip(host) or numeric_ipv4(host))
 
 
 # Split a host into (organization label, suffix).
