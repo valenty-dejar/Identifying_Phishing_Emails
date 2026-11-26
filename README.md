@@ -1,6 +1,6 @@
 # Phishing Email Analyzer
 
-Local utility for triaging suspicious email messages in `.eml` format and classifying them by phishing risk using severity-based checks.
+Local utility for triaging suspicious email messages in `.eml` format: it reports every phishing indicator it finds, grouped by severity, and the links, domains, IPs and attachments of each message. The decision is left to the analyst.
 
 ## Overview
 
@@ -27,14 +27,14 @@ Only the topmost `Authentication-Results` header is trusted: it is added by the 
 
 | Result | Severity |
 |---|---|
-| `pass` | no signal |
+| `pass` | no indicator |
 | `fail` | hard |
 | `softfail`, `permerror` | medium |
 | `none`, `neutral`, `temperror`, header missing | soft |
 
-A message with no authentication headers at all (common for saved samples) gets a single soft signal and is not treated as phishing because of that.
+A message with no authentication headers at all (common for saved samples) gets a single soft indicator, `No SPF/DKIM/DMARC results in headers`.
 
-### URL signals
+### URL indicators
 
 | Case | Severity |
 |---|---|
@@ -55,7 +55,7 @@ A message with no authentication headers at all (common for saved samples) gets 
 
 Punycode domains are compared in their readable form. Link-text mismatches are medium, not hard, because newsletter click tracking also sends links through another domain.
 
-### Sender and attachment signals
+### Sender and attachment indicators
 
 | Case | Severity |
 |---|---|
@@ -96,21 +96,21 @@ Everything in a report that comes from an email (URLs, domains, file names, head
 - **Truncated long values**: a value longer than 300 characters is cut with a marker: `data[:]text/html;base64,PHNj… [+48210 chars]`. Analysis always uses the full value.
 - **Internationalized domains** are followed by their punycode form, so lookalike letters stand out: `аpple[.]com (xn--pple-43d[.]com)`.
 
-`result["signals"]` keeps the raw, unmodified indicators for programmatic use. Code that prints them on its own must sanitize them itself, for example with `phishing_checker.report.sanitize()`.
+`result["signals"]` keeps the raw, unmodified indicators and notes for programmatic use, each with its `level` (`hard`, `medium`, `soft` or `note`). Code that prints them on its own must sanitize them itself, for example with `phishing_checker.report.sanitize()`.
 
-## Verdict model
+## Report model
 
-Signals are grouped by severity:
+The analyzer gives no verdict. For each message it reports:
 
-- `hard` — strong phishing or spoofing evidence
-- `medium` — suspicious indicators
-- `soft` — weak or informational signals
+- **Result**: `indicators found (N hard, N medium, N soft)`, `clean - no indicators found`, or `not analyzed`.
+- **Indicators**, grouped by severity:
+  - `hard` — strong phishing or spoofing evidence
+  - `medium` — suspicious indicators
+  - `soft` — weak indicators
+- **Notes** about the analysis itself, not the message: missing API keys, VirusTotal and AbuseIPDB quotas, the external check time limit. Notes never make a message unclean.
+- **Artifacts**, always listed: subject, `From` and `Reply-To` with their domains, the sending server IP, SPF/DKIM/DMARC results, every link, the link domains, IP addresses in links, and attachment names. All values are defanged and sanitized.
 
-Final verdict:
-
-- `phishing` if any `hard` signal is present
-- `suspicious` if no hard signals remain but at least one `medium` signal exists
-- `clean` otherwise
+A message is `clean` only when no indicator of any level was found. A batch report starts with the number of messages with indicators, clean and not analyzed, and lists the files in each group.
 
 ## Features
 
@@ -118,7 +118,7 @@ Final verdict:
 - analyze multiple files in one run
 - analyze directories recursively
 - save a plain-text report to disk
-- output a readable severity summary per message
+- list the indicators found per message by severity, plus its links, domains, IPs and attachments
 
 ## Project structure
 
@@ -149,7 +149,7 @@ Final verdict:
 │   ├── parser.py
 │   ├── reputation.py
 │   ├── report.py
-│   ├── scoring.py
+│   ├── analysis.py
 │   └── url_checks.py
 ├── tests/
 │   ├── conftest.py
@@ -193,7 +193,7 @@ export VT_API_KEY=...          # VirusTotal domain reputation
 export ABUSEIPDB_API_KEY=...   # AbuseIPDB sending-server IP reputation
 ```
 
-Without keys the analyzer runs local checks and reports `External intel unavailable` as a soft signal.
+Without keys the analyzer runs local checks and adds the note `External intel unavailable`.
 
 ## Usage
 
@@ -236,7 +236,7 @@ Limits keep one crafted message (or a huge folder) from stalling the analyzer. E
 | Limit | Default | When exceeded | Flag |
 |---|---|---|---|
 | Files per run | 20 | only the first 20 files are analyzed; the rest are listed in the report | `--max-files` |
-| File size | 50 MB | the file is not read; verdict `error (not analyzed)` | `--max-size` |
+| File size | 50 MB | the file is not read; result `not analyzed` | `--max-size` |
 | Text per text/plain or text/html part | 5 MB | only the beginning of the part is analyzed | `--max-text-part-size` |
 | Links per message | 1000 | only the first 1000 are checked | `--max-urls` |
 | Length of one link | 2048 characters | the link is not parsed | `--max-url-length` |
@@ -245,9 +245,9 @@ Limits keep one crafted message (or a huge folder) from stalling the analyzer. E
 | Time for external lookups per message | 30 s | the remaining lookups are skipped | `--max-external-seconds` |
 | VirusTotal requests per run | 4 | the remaining domains are not looked up | `--vt-max-requests`, or `--vt-wait` |
 
-- Exceeding a content limit (text part size, links, link length, MIME parts) adds a medium signal, so a partially analyzed message is never reported as `clean`.
-- VirusTotal limits add a soft signal: they reflect the API quota, not the message.
-- Without `--vt-wait`, the most suspicious domains are looked up first (links that already raised a local signal); the sender's own domain is skipped when the message passed DMARC. Cached domains do not count against the budget.
+- Exceeding a content limit (text part size, links, link length, MIME parts) adds a medium indicator, so a partially analyzed message is never reported as `clean`.
+- VirusTotal limits add a note: they reflect the API quota, not the message.
+- Without `--vt-wait`, the most suspicious domains are looked up first (links that already raised a local indicator); the sender's own domain is skipped when the message passed DMARC. Cached domains do not count against the budget.
 - With `--vt-wait`, every domain is looked up and requests are spaced to `--vt-rpm` (default 4 per minute); the expected waiting time is printed before the analysis starts.
 - A file that cannot be parsed is reported as `error (not analyzed)` with the reason; the other files are still analyzed.
 
@@ -266,30 +266,34 @@ Warning: limits exceeded in 2 of 20 file(s):
 ```text
 File: sample.eml
 Received at: 2026-11-16T10:25:00+00:00
-Verdict: phishing
-Risk level: High
+Result: indicators found (4 hard, 1 medium, 1 soft)
 
-Severity summary:
-Hard signals:
+Indicators:
+Hard:
 - SPF failed
 - DMARC failed
 - From and Reply-To domains do not match
 - URL points to a raw IP address: hxxp://10[.]0[.]0[.]1/login
-Medium signals:
+Medium:
 - Urgency keywords found: urgent, immediately, locked
-Soft signals:
+Soft:
 - DKIM result: none
 
-Findings:
-- SPF failed
-- DKIM result: none
-- DMARC failed
-- From and Reply-To domains do not match
-- URL points to a raw IP address: hxxp://10[.]0[.]0[.]1/login
-- Urgency keywords found: urgent, immediately, locked
+Artifacts:
+Subject: Urgent action required
+From: PayPal Security <security@paypal[.]com> (domain paypal[.]com)
+Reply-To: paypa1-security@outlook[.]com (domain outlook[.]com)
+Sending server IP: 203[.]0[.]113[.]45
+Authentication: SPF fail, DKIM none, DMARC fail
+Links (1):
+- hxxp://10[.]0[.]0[.]1/login
+Link domains: none
+IP addresses in links (1):
+- 10[.]0[.]0[.]1
+Attachments: none
 ```
 
-`sample_clean.eml` is a legitimate newsletter and is reported as `clean`.
+`sample_clean.eml` is a legitimate newsletter: no indicators are found, so the report says `Result: clean - no indicators found` and still lists its links and domains.
 
 ## Limitations
 

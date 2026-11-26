@@ -1,6 +1,6 @@
 import pytest
 
-from conftest import PROJECT_ROOT
+from conftest import PASSING_AUTH, PROJECT_ROOT, all_lines
 from phishing_checker.cli import collect_email_files
 from phishing_checker.auth_checks import parse_authentication_results
 from phishing_checker.config import SHORT_URL_HOSTS
@@ -8,7 +8,7 @@ from phishing_checker.domain_utils import check_reply_to_mismatch, extract_domai
 from phishing_checker.parser import parse_email
 from phishing_checker.report import render_batch_report, render_report
 from phishing_checker.reputation import check_external_reputation
-from phishing_checker.scoring import score_email
+from phishing_checker.analysis import analyze_email
 from phishing_checker.url_checks import classify_url
 
 
@@ -50,14 +50,14 @@ def test_external_reputation_unavailable_without_config():
     assert "external intel unavailable" in result["reason"].lower()
 
 
-def test_score_email_skips_external_checks_for_suspicious_url(monkeypatch):
+def test_analyze_email_skips_external_checks_for_suspicious_url(monkeypatch):
     calls = []
 
     def fake_external_check(url):
         calls.append(url)
-        return {"status": "clean", "score": 0, "reason": "should not be called"}
+        return {"status": "clean", "reason": "should not be called"}
 
-    monkeypatch.setattr("phishing_checker.scoring.check_external_reputation", fake_external_check)
+    monkeypatch.setattr("phishing_checker.analysis.check_external_reputation", fake_external_check)
 
     email_data = {
         "from": "security@bank.example",
@@ -67,7 +67,7 @@ def test_score_email_skips_external_checks_for_suspicious_url(monkeypatch):
         "attachments": [],
     }
 
-    result = score_email(email_data)
+    result = analyze_email(email_data)
 
     assert calls == []
     assert any("raw IP address" in reason for reason in result["signal_summary"]["hard"])
@@ -87,18 +87,25 @@ def test_collect_email_files_from_directory(tmp_path):
 
 def test_render_batch_report():
     result = [
-        {"file": "one.eml", "verdict": "phishing", "reasons": ["SPF failed"]},
-        {"file": "two.eml", "verdict": "clean", "reasons": []},
+        {"file": "one.eml", "status": "indicators", "signal_summary": {"hard": ["SPF failed"]}},
+        {"file": "two.eml", "status": "clean", "signal_summary": {}},
+        {"file": "three.eml", "status": "error", "error": "broken"},
     ]
 
     report = render_batch_report(result)
 
-    assert "Total emails processed: 2" in report
-    assert "phishing: 1" in report
-    assert "one.eml" in report
+    assert "Total emails processed: 3" in report
+    assert "With indicators: 1" in report
+    assert "Clean: 1" in report
+    assert "Not analyzed: 1" in report
+    assert "Emails with indicators:\n- one.eml (1 hard, 0 medium, 0 soft)" in report
+    assert "Clean emails:\n- two.eml" in report
+    assert "Not analyzed:\n- three.eml" in report
+    assert "phishing:" not in report.lower()
+    assert "suspicious" not in report.lower()
 
 
-def test_score_email_uses_hard_medium_soft_classification():
+def test_analyze_email_uses_hard_medium_soft_classification():
     email_data = {
         "from": "security@bank.example",
         "reply_to": "support@bank.example",
@@ -110,25 +117,27 @@ def test_score_email_uses_hard_medium_soft_classification():
         "dmarc": "pass",
     }
 
-    result = score_email(email_data)
+    result = analyze_email(email_data)
 
-    assert result["verdict"] == "phishing"
+    assert result["status"] == "indicators"
     assert result["signal_summary"]["hard"] == ["SPF failed"]
     assert any("Urgency keywords" in item for item in result["signal_summary"]["medium"])
     assert any("different domain" in item for item in result["signal_summary"]["soft"])
 
 
-def test_verdict_follows_the_most_severe_signal_not_a_numeric_score():
-    many_soft = {"from": "a@bank.example", "urls": [f"https://site{n}-x.com/" for n in range(20)]}
-    one_hard = {"from": "a@bank.example", "spf": "fail", "dkim": "pass", "dmarc": "pass"}
+def test_any_indicator_level_means_not_clean_and_there_is_no_verdict():
+    soft_only = {"from": "a@bank.example", "urls": ["https://site-x.com/"], **PASSING_AUTH}
+    nothing = {"from": "a@bank.example", **PASSING_AUTH}
 
-    soft_result = score_email(many_soft, external_checks=False)
-    hard_result = score_email(one_hard, external_checks=False)
+    soft_result = analyze_email(soft_only, external_checks=False)
+    clean_result = analyze_email(nothing, external_checks=False)
 
-    assert len(soft_result["signal_summary"]["soft"]) > 20
-    assert soft_result["verdict"] == "clean"
-    assert hard_result["verdict"] == "phishing"
-    assert "total_score" not in hard_result
+    assert soft_result["signal_summary"]["soft"]
+    assert soft_result["status"] == "indicators"
+    assert clean_result["status"] == "clean"
+    assert "verdict" not in soft_result
+    assert "reasons" not in soft_result
+    assert "total_score" not in soft_result
 
 
 BENIGN_EMAIL = """From: Alice <alice@gmail.com>
@@ -140,27 +149,27 @@ See you at noon.
 """
 
 
-def test_benign_email_without_auth_headers_is_clean():
-    result = score_email(parse_email(BENIGN_EMAIL))
+def test_benign_email_without_auth_headers_has_only_a_soft_indicator():
+    result = analyze_email(parse_email(BENIGN_EMAIL))
 
-    assert result["verdict"] == "clean"
+    assert result["status"] == "indicators"
     assert result["signal_summary"]["hard"] == []
-    assert "No SPF/DKIM/DMARC results in headers" in result["signal_summary"]["soft"]
+    assert result["signal_summary"]["medium"] == []
+    assert result["signal_summary"]["soft"] == ["No SPF/DKIM/DMARC results in headers"]
 
 
 def test_sample_clean_eml_is_clean():
-    result = score_email(parse_email((PROJECT_ROOT / "sample_clean.eml").read_text(encoding="utf-8")))
+    result = analyze_email(parse_email((PROJECT_ROOT / "sample_clean.eml").read_text(encoding="utf-8")))
 
-    assert result["verdict"] == "clean"
-    assert result["signal_summary"]["hard"] == []
-    assert result["signal_summary"]["medium"] == []
+    assert result["status"] == "clean"
+    assert all_lines(result) == []
 
 
-def test_sample_eml_is_phishing_for_real_reasons():
-    result = score_email(parse_email((PROJECT_ROOT / "sample.eml").read_text(encoding="utf-8")))
+def test_sample_eml_has_hard_indicators_for_real_reasons():
+    result = analyze_email(parse_email((PROJECT_ROOT / "sample.eml").read_text(encoding="utf-8")))
 
     hard = result["signal_summary"]["hard"]
-    assert result["verdict"] == "phishing"
+    assert result["status"] == "indicators"
     assert "SPF failed" in hard
     assert "DMARC failed" in hard
     assert "From and Reply-To domains do not match" in hard
@@ -202,7 +211,7 @@ Subject: hi
 hello
 """
     parsed = parse_email(raw)
-    result = score_email(parsed)
+    result = analyze_email(parsed)
 
     assert parsed["spf"] == "softfail"
     assert "SPF result: softfail" in result["signal_summary"]["medium"]
@@ -211,10 +220,10 @@ hello
 def test_auth_pass_produces_no_auth_signals():
     email_data = {"from": "a@bank.example", "spf": "pass", "dkim": "pass", "dmarc": "pass"}
 
-    result = score_email(email_data)
+    result = analyze_email(email_data)
 
-    assert result["verdict"] == "clean"
-    assert result["reasons"] == []
+    assert result["status"] == "clean"
+    assert all_lines(result) == []
 
 
 @pytest.mark.parametrize(
@@ -288,7 +297,7 @@ Subject: hi
 Go to www.paypal.com.evil.ru/login now
 """
     parsed = parse_email(raw)
-    result = score_email(parsed)
+    result = analyze_email(parsed)
 
     assert "http://www.paypal.com.evil.ru/login" in parsed["urls"]
     assert any("imitates the sender domain" in item for item in result["signal_summary"]["hard"])
@@ -303,17 +312,36 @@ def test_external_intel_unavailable_reported_once():
         "urls": ["https://one.example.net/", "https://two.example.net/"],
     }
 
-    result = score_email(email_data)
+    result = analyze_email(email_data)
 
-    assert result["signal_summary"]["soft"].count("External intel unavailable") == 1
+    # A missing API key is a note about the analysis: it is reported once and does not make the message unclean.
+    assert result["signal_summary"]["note"].count("External intel unavailable") == 1
+    assert "External intel unavailable" not in result["signal_summary"]["soft"]
+
+
+def test_notes_alone_do_not_make_a_message_unclean(monkeypatch):
+    monkeypatch.setattr(
+        "phishing_checker.analysis.check_external_reputation",
+        lambda url: {"status": "not_configured", "reason": "no key"},
+    )
+    # vt_candidates is patched so one lookup happens without any URL that would raise an indicator itself.
+    email_data = {"from": "a@bank.example", "spf": "pass", "dkim": "pass", "dmarc": "pass", "urls": []}
+    monkeypatch.setattr(
+        "phishing_checker.analysis.vt_candidates", lambda *args, **kwargs: [("https://bank.example/", "bank.example")]
+    )
+
+    result = analyze_email(email_data)
+
+    assert result["signal_summary"]["note"] == ["External intel unavailable"]
+    assert result["status"] == "clean"
+    assert "Notes (about the analysis, not the message):\n- External intel unavailable" in render_report(result)
 
 
 def test_render_report_includes_file_and_received_at():
     result = {
         "file": "sample.eml",
         "received_at": "2024-11-15T12:30:00+00:00",
-        "verdict": "phishing",
-        "reasons": ["SPF failed", "Urgency keywords found: urgent"],
+        "status": "indicators",
         "signal_summary": {
             "hard": ["SPF failed"],
             "medium": ["Urgency keywords found: urgent"],
@@ -325,29 +353,52 @@ def test_render_report_includes_file_and_received_at():
 
     assert "File: sample.eml" in report
     assert "Received at: 2024-11-15T12:30:00+00:00" in report
-    assert "Hard signals" in report
-    assert "SPF failed" in report
+    assert "Result: indicators found (1 hard, 1 medium, 0 soft)" in report
+    assert "Hard:\n- SPF failed\nMedium:\n- Urgency keywords found: urgent\nSoft:\n- None" in report
 
 
-def test_report_does_not_show_numeric_weight_score():
-    result = {
-        "file": "sample.eml",
-        "received_at": "2024-11-15T12:30:00+00:00",
-        "verdict": "phishing",
-        "reasons": ["SPF failed"],
-        "signal_summary": {
-            "hard": ["SPF failed"],
-            "medium": [],
-            "soft": [],
-        },
-    }
+def test_report_has_no_verdict_risk_level_or_score():
+    result = {"file": "sample.eml", "status": "indicators", "signal_summary": {"hard": ["SPF failed"]}}
 
     report = render_report(result)
 
-    assert "Email score:" not in report
-    assert "Score:" not in report
-    assert "Verdict: phishing" in report
-    assert "Risk level: High" in report
+    for removed in ("Verdict:", "Risk level:", "Score:", "phishing (", "suspicious"):
+        assert removed not in report
+
+
+def test_clean_report_says_the_message_is_clean_and_lists_artifacts():
+    raw = (PROJECT_ROOT / "sample_clean.eml").read_text(encoding="utf-8")
+    result = analyze_email(parse_email(raw), external_checks=False)
+    result["file"] = "sample_clean.eml"
+
+    report = render_report(result)
+
+    assert "Result: clean - no indicators found" in report
+    assert "- None: every check passed, the message is clean." in report
+    assert "Hard:" not in report
+    assert "Artifacts:" in report
+    assert "Links (2):\n- hxxps://github[.]com/dashboard" in report
+    assert "Link domains (1):\n- github[.]com" in report
+
+
+def test_artifacts_list_everything_found_in_the_message():
+    raw = (PROJECT_ROOT / "sample.eml").read_text(encoding="utf-8")
+    result = analyze_email(parse_email(raw), external_checks=False)
+    artifacts = result["artifacts"]
+
+    assert artifacts["sender_domain"] == "paypal.com"
+    assert artifacts["reply_to_domain"] == "outlook.com"
+    assert artifacts["sender_ip"] == "203.0.113.45"
+    assert artifacts["authentication"] == {"spf": "fail", "dkim": "none", "dmarc": "fail"}
+    assert artifacts["urls"] == ["http://10.0.0.1/login"]
+    assert artifacts["link_ips"] == ["10.0.0.1"]
+    assert artifacts["link_domains"] == []
+
+    report = render_report(result)
+    assert "Sending server IP: 203[.]0[.]113[.]45" in report
+    assert "Reply-To: paypa1-security@outlook[.]com (domain outlook[.]com)" in report
+    assert "IP addresses in links (1):\n- 10[.]0[.]0[.]1" in report
+    assert "Authentication: SPF fail, DKIM none, DMARC fail" in report
 
 
 def test_short_url_hosts_are_loaded_from_config():

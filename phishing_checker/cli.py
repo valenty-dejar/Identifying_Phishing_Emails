@@ -8,7 +8,7 @@ from phishing_checker.limits import DEFAULT_LIMITS, MB, AnalysisLimits, describe
 from phishing_checker.parser import parse_email
 from phishing_checker.report import render_batch_report, render_report, sanitize
 from phishing_checker.reputation import configure_virustotal
-from phishing_checker.scoring import score_email, vt_candidates
+from phishing_checker.analysis import analyze_email, vt_candidates
 
 # Raw bytes: each MIME part is decoded with its own declared charset by the parser.
 def read_email_file(path: str) -> bytes:
@@ -61,11 +61,11 @@ def error_result(path: str, message: str, limits_exceeded=None) -> dict:
     return {
         "file": Path(path).name,
         "received_at": None,
-        "verdict": "error",
+        "status": "error",
         "error": message,
-        "reasons": [],
-        "signal_summary": {"hard": [], "medium": [], "soft": []},
+        "signal_summary": {"hard": [], "medium": [], "soft": [], "note": []},
         "signals": [],
+        "artifacts": {},
         "limits_exceeded": list(limits_exceeded or []),
     }
 
@@ -84,9 +84,9 @@ def load_email(path: str, limits: AnalysisLimits = DEFAULT_LIMITS):
     except Exception as exc:  # one broken file must not stop the whole batch
         return None, error_result(path, f"analysis failed: {type(exc).__name__}: {exc}")
 
-def score_parsed(path: str, parsed: dict, offline: bool = False, limits: AnalysisLimits = DEFAULT_LIMITS) -> dict:
+def analyze_parsed(path: str, parsed: dict, offline: bool = False, limits: AnalysisLimits = DEFAULT_LIMITS) -> dict:
     try:
-        result = score_email(parsed, external_checks=not offline, limits=limits)
+        result = analyze_email(parsed, external_checks=not offline, limits=limits)
     except Exception as exc:  # one broken file must not stop the whole batch
         return error_result(path, f"analysis failed: {type(exc).__name__}: {exc}")
     result["file"] = Path(path).name
@@ -97,7 +97,7 @@ def analyze_email_file(path: str, offline: bool = False, limits: AnalysisLimits 
     parsed, error = load_email(path, limits)
     if error:
         return error
-    return score_parsed(path, parsed, offline=offline, limits=limits)
+    return analyze_parsed(path, parsed, offline=offline, limits=limits)
 
 # Unique VirusTotal domains of the run and the approximate time --vt-wait needs for them.
 def estimate_vt_wait(parsed_emails, limits: AnalysisLimits = DEFAULT_LIMITS):
@@ -123,7 +123,7 @@ def terminal_warnings(results, run_limits=None, skipped_files=None) -> list:
             for record in item["limits_exceeded"]:
                 lines.append(f"  - {sanitize(item.get('file'))}: {sanitize(describe_limit(record), limit=None)}")
 
-    failed = [item for item in results if item.get("verdict") == "error" and not item.get("limits_exceeded")]
+    failed = [item for item in results if item.get("status") == "error" and not item.get("limits_exceeded")]
     if failed:
         lines.append(f"Warning: {len(failed)} file(s) could not be analyzed:")
         for item in failed:
@@ -214,7 +214,7 @@ def main(argv=None) -> int:
               file=sys.stderr)
 
     results = [
-        error or score_parsed(path, parsed, offline=args.offline, limits=limits)
+        error or analyze_parsed(path, parsed, offline=args.offline, limits=limits)
         for path, parsed, error in loaded
     ]
 

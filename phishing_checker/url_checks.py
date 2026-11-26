@@ -26,7 +26,7 @@ WEB_SCHEMES = {"http", "https"}
 # Brand names shorter than this ("ab", "abc") match too many unrelated domains.
 MIN_BRAND_LABEL_LENGTH = 4
 
-# (severity, message, indicator). The indicator is the raw URL; the scorer defangs it for reports.
+# (severity, message, indicator). The indicator is the raw URL; reports show it defanged.
 UrlSignal = tuple[str, str, str] | None
 
 def is_same_or_subdomain(host: str, domain: str) -> bool:
@@ -109,9 +109,9 @@ def classify_url(url: str, sender_domain: str = "") -> UrlSignal:
         if sender_org == host_org:
             return None
         if _embeds_domain(shown_host, sender_org):
-            return "hard", f"URL imitates the sender domain {sender_org}", url
+            return "hard", f"URL imitates the sender domain {defang_domain(sender_org)}", url
         if looks_like_similar_domain(host_org, sender_org):
-            return "hard", f"URL uses a lookalike of the sender domain {sender_org}", url
+            return "hard", f"URL uses a lookalike of the sender domain {defang_domain(sender_org)}", url
 
     if has_mixed_script(shown_host):
         return "medium", f"URL domain mixes Latin with Cyrillic or Greek letters: {defang_domain(shown_host)}", url

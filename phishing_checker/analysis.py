@@ -7,16 +7,19 @@ from phishing_checker.content_checks import (
     find_urgency_keywords,
     visible_name,
 )
-from phishing_checker.defang import format_indicator
+from phishing_checker.defang import defang_domain, format_indicator
 from phishing_checker.domain_utils import (
     analyze_address_header,
     check_reply_to_mismatch,
     display_name_foreign_domains,
     extract_domain,
     is_public_domain,
+    normalize_ip,
+    numeric_ipv4,
     registered_domain,
     same_organization,
     to_ascii_host,
+    to_unicode_host,
 )
 from phishing_checker.limits import CONTENT_LIMITS, DEFAULT_LIMITS, AnalysisLimits, limit_exceeded
 from phishing_checker.reputation import check_abuseipdb, check_external_reputation, start_email_budget
@@ -41,7 +44,7 @@ EXTERNAL_DOMAIN_SIGNALS = {
     "suspicious": ("medium", "VirusTotal flagged the domain as suspicious"),
     "not_found": ("soft", "VirusTotal has no report for the domain"),
 }
-# Service-level statuses: reported once per message, without an indicator.
+# Service-level statuses: reported once per message as a note, without an indicator.
 EXTERNAL_SERVICE_SIGNALS = {
     "not_configured": "External intel unavailable",
     "unavailable": "External intel unavailable",
@@ -57,10 +60,14 @@ ATTACHMENT_EXTENSION_MESSAGES = {
 SENDER_IP_SIGNALS = {
     "malicious": ("hard", "Sending server IP is reported to AbuseIPDB as malicious"),
     "suspicious": ("medium", "Sending server IP is reported to AbuseIPDB as suspicious"),
-    "rate_limited": ("soft", "AbuseIPDB rate limit reached; sending IP was not checked"),
-    "unauthorized": ("soft", "AbuseIPDB rejected the API key; sending IP was not checked"),
-    "unavailable": ("soft", "AbuseIPDB unavailable; sending IP was not checked"),
+    "rate_limited": ("note", "AbuseIPDB rate limit reached; sending IP was not checked"),
+    "unauthorized": ("note", "AbuseIPDB rejected the API key; sending IP was not checked"),
+    "unavailable": ("note", "AbuseIPDB unavailable; sending IP was not checked"),
 }
+
+# Indicator levels describe the message. The extra "note" level describes the analysis itself
+# (missing API keys, quotas, time limits) and never makes a message unclean.
+INDICATOR_LEVELS = ("hard", "medium", "soft")
 
 
 # Order in which link domains are sent to VirusTotal when the request budget is limited:
@@ -103,7 +110,7 @@ def vt_candidates(
     return candidates
 
 
-def _auth_reason(method: str, result: str) -> str:
+def _auth_message(method: str, result: str) -> str:
     label = method.upper()
     if result == "fail":
         return f"{label} failed"
@@ -112,28 +119,59 @@ def _auth_reason(method: str, result: str) -> str:
     return f"{label} result: {result}"
 
 
-# Main scoring function: aggregate phishing indicators by their severity level.
-# The verdict is determined by the most severe signal present, not by numeric weights.
-# external_checks=False disables every network lookup (offline mode).
-def score_email(
+# Everything the analyst may want to look up, whether or not it raised an indicator.
+# Values stay raw; report.py sanitizes and defangs them.
+def collect_artifacts(email_data: dict[str, Any]) -> dict[str, Any]:
+    urls = list(email_data.get("urls", []))
+    hosts, ips = [], []
+    for url in urls:
+        host = web_host(url)
+        if not host:
+            continue
+        ip = normalize_ip(host) or numeric_ipv4(host)
+        if ip:
+            ips.append(ip)
+        else:
+            hosts.append(to_unicode_host(host))
+    from_value = str(email_data.get("from") or "")
+    reply_to = str(email_data.get("reply_to") or "")
+    return {
+        "subject": str(email_data.get("subject") or ""),
+        "from": from_value,
+        "sender_domain": extract_domain(from_value),
+        "reply_to": reply_to,
+        "reply_to_domain": extract_domain(reply_to),
+        "sender_ip": str(email_data.get("sender_ip") or ""),
+        "authentication": {method: str(email_data.get(method) or "missing").lower() for method in AUTH_METHODS},
+        "urls": urls,
+        "link_domains": list(dict.fromkeys(hosts)),
+        "link_ips": list(dict.fromkeys(ips)),
+        "attachments": list(email_data.get("attachments", [])),
+    }
+
+
+# Main analysis function: collect indicators by severity, plus the message artifacts.
+# There is no verdict: the status is "clean" only when no indicator of any level was found,
+# otherwise "indicators". external_checks=False disables every network lookup (offline mode).
+def analyze_email(
     email_data: dict[str, Any],
     external_checks: bool = True,
     limits: AnalysisLimits = DEFAULT_LIMITS,
 ) -> dict[str, Any]:
-    reasons: list[str] = []
     signals: list[dict[str, str]] = []
-    signal_summary = {"hard": [], "medium": [], "soft": []}
+    signal_summary = {"hard": [], "medium": [], "soft": [], "note": []}
+    seen: set[str] = set()
     exceeded: list[dict[str, Any]] = list(email_data.get("limits_exceeded", []))
 
     def add_signal(level: str, message: str, indicator: str = "", kind: str = "text") -> None:
-        # Indicators stay raw in result["signals"]; reasons show them defanged.
+        # The indicator stays raw in result["signals"]; signal_summary shows it defanged.
         shown = format_indicator(indicator, kind)
-        reason = f"{message}: {shown}" if shown else message
-        if reason in reasons:
+        line = f"{message}: {shown}" if shown else message
+        if line in seen:
             return
+        seen.add(line)
         normalized_level = level if level in signal_summary else "soft"
-        signal_summary[normalized_level].append(reason)
-        reasons.append(reason)
+        signal_summary[normalized_level].append(line)
         signals.append({"level": normalized_level, "message": message, "indicator": indicator, "kind": kind})
 
     # Authentication verdicts recorded by the receiving server (Authentication-Results).
@@ -144,7 +182,7 @@ def score_email(
     else:
         for method, result in auth.items():
             if result != "pass":
-                add_signal(AUTH_RESULT_SEVERITY.get(result, "soft"), _auth_reason(method, result))
+                add_signal(AUTH_RESULT_SEVERITY.get(result, "soft"), _auth_message(method, result))
 
     # Sender header checks. A From header that cannot be parsed must raise a signal:
     # otherwise every check that depends on the sender domain is silently skipped.
@@ -163,7 +201,12 @@ def score_email(
         else:
             display_name, real_domain = sender["addresses"][0]
             for foreign in display_name_foreign_domains(display_name, real_domain):
-                add_signal("medium", f"From display name shows a different domain than the real address {real_domain}", foreign, "domain")
+                add_signal(
+                    "medium",
+                    f"From display name shows a different domain than the real address {defang_domain(real_domain)}",
+                    foreign,
+                    "domain",
+                )
 
     reply_to_value = str(email_data.get("reply_to") or "")
     if reply_to_value.strip() and analyze_address_header(reply_to_value)["malformed"]:
@@ -232,7 +275,7 @@ def score_email(
                 "max_vt_domains_per_email", len(candidates), limits.max_vt_domains_per_email,
                 f"{len(candidates) - len(selected)} domain(s) were not checked in VirusTotal",
             ))
-            add_signal("soft", "VirusTotal domain limit per email reached; some domains were not checked")
+            add_signal("note", "VirusTotal domain limit per email reached; some domains were not checked")
 
         budget_skips = 0
         for url, domain in selected:
@@ -242,7 +285,7 @@ def score_email(
                 level, message = EXTERNAL_DOMAIN_SIGNALS[status]
                 add_signal(level, message, ext_result.get("domain", domain), "domain")
             elif status in EXTERNAL_SERVICE_SIGNALS:
-                add_signal("soft", EXTERNAL_SERVICE_SIGNALS[status])
+                add_signal("note", EXTERNAL_SERVICE_SIGNALS[status])
             elif status == "budget_exhausted":
                 budget_skips += 1
             elif status == "time_budget":
@@ -253,14 +296,14 @@ def score_email(
                 "vt_max_requests", None, limits.vt_max_requests,
                 f"{budget_skips} domain(s) of this email were not checked in VirusTotal",
             ))
-            add_signal("soft", "VirusTotal request limit per run reached; some domains were not checked")
+            add_signal("note", "VirusTotal request limit per run reached; some domains were not checked")
 
     if time_budget_skips:
         exceeded.append(limit_exceeded(
             "max_external_seconds", None, limits.max_external_seconds,
             f"{time_budget_skips} external lookup(s) were skipped",
         ))
-        add_signal("soft", "External checks stopped by the time limit; some lookups were skipped")
+        add_signal("note", "External checks stopped by the time limit; some lookups were skipped")
 
     # Pressure phrases are a common lure but not malicious by themselves.
     urgency_matches = find_urgency_keywords(email_data.get("body_text", ""))
@@ -281,25 +324,13 @@ def score_email(
         if record["limit"] in CONTENT_LIMITS and record["limit"] != "max_url_length":
             add_signal("medium", f"Analysis incomplete: {record['label']} limit exceeded")
 
-    hard_count = len(signal_summary["hard"])
-    medium_count = len(signal_summary["medium"])
+    found = any(signal_summary[level] for level in INDICATOR_LEVELS)
 
-    # Verdict policy is based on the strongest signal category present.
-    # A hard signal is decisive evidence of phishing, medium indicates suspicious behavior, and soft-only evidence stays low-risk.
-    if hard_count >= 1:
-        verdict = "phishing"
-    elif medium_count >= 1:
-        verdict = "suspicious"
-    else:
-        verdict = "clean"
-
-    result = {
-        "verdict": verdict,
-        "reasons": reasons,
+    return {
+        "status": "indicators" if found else "clean",
         "signal_summary": signal_summary,
         # Raw indicators (not defanged, not sanitized); render them through report.py.
         "signals": signals,
+        "artifacts": collect_artifacts(email_data),
         "limits_exceeded": exceeded,
     }
-
-    return result

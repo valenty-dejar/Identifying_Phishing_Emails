@@ -94,9 +94,13 @@ def _attribute(tag: Any, name: str) -> str:
 # - "links": URLs of links, image maps, form targets, frames and <meta> refresh redirects;
 # - "anchors": (visible text, href) of each link, to compare what is shown with where it goes;
 # - "forms": the action URL of each form ("" when the form has none);
-# - "password_field": whether the HTML asks for a password.
+# - "password_field": whether the HTML asks for a password;
+# - "text_urls": URLs written as plain text outside links. The visible text of a link is not
+#   its destination (the href is), so <a href="https://evil.ru">https://bank.com</a> adds only evil.ru.
 def analyze_html(html_content: str) -> dict[str, Any]:
-    result: dict[str, Any] = {"text": "", "links": [], "anchors": [], "forms": [], "password_field": False}
+    result: dict[str, Any] = {
+        "text": "", "links": [], "anchors": [], "forms": [], "password_field": False, "text_urls": [],
+    }
     if not html_content:
         return result
     soup = BeautifulSoup(html_content, "html.parser")
@@ -123,6 +127,12 @@ def analyze_html(html_content: str) -> dict[str, Any]:
     result["password_field"] = soup.find("input", attrs={"type": _PASSWORD_TYPE_RE}) is not None
     result["links"] = list(dict.fromkeys(links))
     result["text"] = normalize_text(soup.get_text(separator="\n", strip=True))
+
+    # Last step, because it removes the links from the parsed tree.
+    for tag in soup.find_all("a"):
+        if _attribute(tag, "href"):
+            tag.decompose()
+    result["text_urls"] = extract_urls(soup.get_text(separator="\n", strip=True))
     return result
 
 # MIME parts to analyze: at most limits.max_mime_parts, the excess is reported.
@@ -152,8 +162,9 @@ def _limited_text(part: Any, number: int, limits: AnalysisLimits, exceeded: list
     ))
     return encoded[:limits.max_text_part_size].decode("utf-8", errors="ignore")
 
-# Gather readable text from the text/plain and text/html parts, plus the HTML details
-# (links, link texts, forms, password fields) merged over all HTML parts.
+# Gather readable text from the text/plain and text/html parts, plus the details merged over
+# all parts: URLs written as text ("text_urls"), and the HTML links, link texts, forms and
+# password fields.
 def extract_body(
     message: Any,
     limits: AnalysisLimits = DEFAULT_LIMITS,
@@ -163,25 +174,28 @@ def extract_body(
     exceeded = [] if exceeded is None else exceeded
     parts = collect_parts(message, limits, exceeded) if parts is None else parts
     texts: list[str] = []
-    html: dict[str, Any] = {"links": [], "anchors": [], "forms": [], "password_field": False}
+    found: dict[str, Any] = {"text_urls": [], "links": [], "anchors": [], "forms": [], "password_field": False}
 
     for number, part in enumerate(parts, 1):
         content_type = part.get_content_type()
         if content_type == "text/plain":
             text = _limited_text(part, number, limits, exceeded)
             if text:
-                texts.append(normalize_text(text))
+                text = normalize_text(text)
+                texts.append(text)
+                found["text_urls"].extend(extract_urls(text))
         elif content_type == "text/html":
             html_text = _limited_text(part, number, limits, exceeded)
             if html_text:
                 details = analyze_html(html_text)
                 texts.append(details["text"])
-                html["links"].extend(details["links"])
-                html["anchors"].extend(details["anchors"])
-                html["forms"].extend(details["forms"])
-                html["password_field"] = html["password_field"] or details["password_field"]
+                found["text_urls"].extend(details["text_urls"])
+                found["links"].extend(details["links"])
+                found["anchors"].extend(details["anchors"])
+                found["forms"].extend(details["forms"])
+                found["password_field"] = found["password_field"] or details["password_field"]
 
-    return "\n".join(text for text in texts if text), html
+    return "\n".join(text for text in texts if text), found
 
 # Gather attachment names from the analyzed MIME parts.
 def extract_attachments(message: Any, parts: list[Any] | None = None) -> list[str]:
@@ -217,7 +231,7 @@ def extract_sender_ip(message: Any) -> str:
     return ""
 
 
-# Parse one raw email (bytes, or str for convenience) into a structured dictionary for scoring.
+# Parse one raw email (bytes, or str for convenience) into a structured dictionary for analysis.
 # The message is parsed as bytes: parsing a str makes the email package turn every non-ASCII
 # character of an 8bit body into a literal escape ("\u0421..."), so text and links are lost.
 def parse_email(raw_email: str | bytes, limits: AnalysisLimits = DEFAULT_LIMITS) -> dict[str, Any]:
@@ -244,14 +258,14 @@ def parse_email(raw_email: str | bytes, limits: AnalysisLimits = DEFAULT_LIMITS)
 
     exceeded: list[dict[str, Any]] = []
     parts = collect_parts(message, limits, exceeded)
-    body_text, html = extract_body(message, limits, exceeded, parts)
-    urls = list(dict.fromkeys(extract_urls(body_text) + html["links"]))
+    body_text, found = extract_body(message, limits, exceeded, parts)
+    urls = list(dict.fromkeys(found["text_urls"] + found["links"]))
     if len(urls) > limits.max_urls:
         exceeded.append(limit_exceeded(
             "max_urls", len(urls), limits.max_urls, f"only the first {limits.max_urls} were checked",
         ))
         urls = urls[:limits.max_urls]
-    anchors = list(dict.fromkeys(html["anchors"]))
+    anchors = list(dict.fromkeys(found["anchors"]))
     if len(anchors) > limits.max_urls:
         exceeded.append(limit_exceeded(
             "max_urls", len(anchors), limits.max_urls,
@@ -274,11 +288,9 @@ def parse_email(raw_email: str | bytes, limits: AnalysisLimits = DEFAULT_LIMITS)
         "urls": urls,
         # HTML details: (visible text, href) of links, form targets, password inputs.
         "anchors": anchors,
-        "forms": list(dict.fromkeys(html["forms"])),
-        "password_field": html["password_field"],
+        "forms": list(dict.fromkeys(found["forms"])),
+        "password_field": found["password_field"],
         "attachments": attachments,
-        # A list keeps repeated headers such as Received and Authentication-Results.
-        "headers": [(key, str(value)) for key, value in message.items()],
         "spf": auth["spf"],
         "dkim": auth["dkim"],
         "dmarc": auth["dmarc"],

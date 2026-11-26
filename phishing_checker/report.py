@@ -1,9 +1,10 @@
 import unicodedata
 
-from phishing_checker.defang import format_indicator
+from phishing_checker.defang import defang_domain, format_indicator
 from phishing_checker.limits import describe_limit
+from phishing_checker.analysis import INDICATOR_LEVELS
 
-SEVERITY_LEVELS = ("hard", "medium", "soft")
+REPORT_LEVELS = INDICATOR_LEVELS + ("note",)
 
 # Longest value (URL, file name, header) shown in a report; analysis always uses the full value.
 MAX_VALUE_LENGTH = 300
@@ -58,92 +59,126 @@ def _signal_text(signal: dict) -> str:
     return text
 
 
-# Summary lines per severity and the ordered findings, all sanitized.
+# Sanitized lines per level ("hard", "medium", "soft", "note").
 # Results with raw "signals" are rendered from them; otherwise the prepared strings are sanitized.
-def _report_lines(result: dict):
+def _summary(result: dict) -> dict:
     signals = result.get("signals")
     if isinstance(signals, list):
-        summary = {
+        return {
             level: [_signal_text(signal) for signal in signals if signal.get("level") == level]
-            for level in SEVERITY_LEVELS
+            for level in REPORT_LEVELS
         }
-        findings = [_signal_text(signal) for signal in signals]
-        return summary, findings
-
     signal_summary = result.get("signal_summary", {})
-    summary = {level: [sanitize(item) for item in signal_summary.get(level, [])] for level in SEVERITY_LEVELS}
-    findings = [sanitize(reason) for reason in result.get("reasons", [])]
-    return summary, findings
+    return {level: [sanitize(item) for item in signal_summary.get(level, [])] for level in REPORT_LEVELS}
 
 
 def _received_at(result: dict) -> str:
     return sanitize(result.get("received_at") or result.get("date") or "unknown")
 
 
-def risk_level_from_verdict(verdict: str) -> str:
-    mapping = {
-        "phishing": "High",
-        "suspicious": "Medium",
-        "clean": "Low",
-        "error": "Not analyzed",
-    }
-    return mapping.get(str(verdict).lower(), "Unknown")
+def _counts_text(summary: dict) -> str:
+    return ", ".join(f"{len(summary[level])} {level}" for level in INDICATOR_LEVELS)
 
 
-def _verdict_text(result: dict) -> str:
-    verdict = sanitize(result.get("verdict", "unknown"))
-    return f"{verdict} (not analyzed)" if verdict == "error" else verdict
+# "indicators found (1 hard, 0 medium, 2 soft)", "clean - no indicators found" or "not analyzed".
+def _status_text(result: dict, summary: dict) -> str:
+    status = result.get("status")
+    if status == "error":
+        return "not analyzed"
+    if status == "clean":
+        return "clean - no indicators found"
+    return f"indicators found ({_counts_text(summary)})"
 
 
 # Limit warnings for one message, e.g.
 # "- Links: 15000 found, limit 1000 - only the first 1000 were checked (raise with --max-urls)".
-def _limit_lines(result: dict, indent: str = "") -> list:
+def _limit_lines(result: dict) -> list:
     records = result.get("limits_exceeded") or []
     lines = []
     if result.get("error"):
-        lines.append(f"{indent}Error: {sanitize(result['error'])}")
+        lines.append(f"Error: {sanitize(result['error'])}")
     if records:
-        lines.append(f"{indent}LIMITS EXCEEDED (analysis is incomplete):")
-        lines.extend(f"{indent}- {sanitize(describe_limit(record), limit=None)}" for record in records)
+        lines.append("LIMITS EXCEEDED (analysis is incomplete):")
+        lines.extend(f"- {sanitize(describe_limit(record), limit=None)}" for record in records)
     return lines
 
 
-# Render a human-readable summary of the scoring result for CLI output.
-def render_report(result: dict) -> str:
-    verdict = result.get("verdict", "unknown")
+def _indicator_lines(result: dict, summary: dict) -> list:
+    lines = ["Indicators:"]
+    if result.get("status") == "clean":
+        lines.append("- None: every check passed, the message is clean.")
+    else:
+        for level in INDICATOR_LEVELS:
+            lines.append(f"{level.capitalize()}:")
+            items = summary[level] or ["None"]
+            lines.extend(f"- {item}" for item in items)
+    if summary["note"]:
+        lines += ["", "Notes (about the analysis, not the message):"]
+        lines.extend(f"- {item}" for item in summary["note"])
+    return lines
+
+
+def _listed(title: str, values: list, kind: str) -> list:
+    if not values:
+        return [f"{title}: none"]
+    lines = [f"{title} ({len(values)}):"]
+    lines.extend(f"- {sanitize(format_indicator(value, kind))}" for value in values)
+    return lines
+
+
+# Everything extracted from the message, defanged and sanitized, whether or not it raised an indicator.
+def _artifact_lines(artifacts: dict) -> list:
+    if not artifacts:
+        return []
+
+    def address(value: str, domain: str) -> str:
+        if not value:
+            return "none"
+        shown = sanitize(defang_domain(value))
+        return f"{shown} (domain {sanitize(format_indicator(domain, 'domain'))})" if domain else shown
+
+    auth = artifacts.get("authentication") or {}
+    sender_ip = artifacts.get("sender_ip")
     lines = [
-        f"File: {sanitize(result.get('file', 'unknown'))}",
+        "Artifacts:",
+        f"Subject: {sanitize(artifacts.get('subject')) or 'none'}",
+        f"From: {address(artifacts.get('from', ''), artifacts.get('sender_domain', ''))}",
+        f"Reply-To: {address(artifacts.get('reply_to', ''), artifacts.get('reply_to_domain', ''))}",
+        f"Sending server IP: {sanitize(format_indicator(sender_ip, 'ip')) if sender_ip else 'unknown'}",
+        "Authentication: " + ", ".join(f"{method.upper()} {sanitize(result)}" for method, result in auth.items()),
+    ]
+    lines += _listed("Links", artifacts.get("urls", []), "url")
+    lines += _listed("Link domains", artifacts.get("link_domains", []), "domain")
+    if artifacts.get("link_ips"):
+        lines += _listed("IP addresses in links", artifacts["link_ips"], "ip")
+    attachments = artifacts.get("attachments", [])
+    lines += _listed("Attachments", [f'"{name}"' for name in attachments], "text")
+    return lines
+
+
+# The block for one message, without the "File:" line.
+def _message_lines(result: dict) -> list:
+    summary = _summary(result)
+    lines = [
         f"Received at: {_received_at(result)}",
-        f"Verdict: {_verdict_text(result)}",
-        f"Risk level: {risk_level_from_verdict(verdict)}",
+        f"Result: {_status_text(result, summary)}",
     ]
     limit_lines = _limit_lines(result)
     if limit_lines:
         lines += [""] + limit_lines
-    if str(verdict).lower() == "error":
-        # Nothing was analyzed: an empty findings list must not read as "no indicators".
-        return "\n".join(lines)
-    lines += ["", "Severity summary:"]
+    if result.get("status") == "error":
+        # Nothing was analyzed: an empty indicator list must not read as "clean".
+        return lines
+    lines += [""] + _indicator_lines(result, summary)
+    artifact_lines = _artifact_lines(result.get("artifacts") or {})
+    if artifact_lines:
+        lines += [""] + artifact_lines
+    return lines
 
-    summary, findings = _report_lines(result)
-    for level in SEVERITY_LEVELS:
-        lines.append(f"{level.capitalize()} signals:")
-        items = summary[level]
-        if not items:
-            lines.append("- None")
-        else:
-            for item in items:
-                lines.append(f"- {item}")
 
-    lines.append("")
-    lines.append("Findings:")
-
-    if not findings:
-        lines.append("- No phishing indicators detected.")
-    else:
-        for finding in findings:
-            lines.append(f"- {finding}")
-
+# Render a human-readable report for one message.
+def render_report(result: dict) -> str:
+    lines = [f"File: {sanitize(result.get('file', 'unknown'))}"] + _message_lines(result)
     return "\n".join(lines)
 
 
@@ -152,26 +187,35 @@ def render_report(result: dict) -> str:
 def render_batch_report(results: list, run_limits: list = None, skipped_files: list = None) -> str:
     run_limits = run_limits or []
     skipped_files = skipped_files or []
-    total = len(results)
-    counts = {"phishing": 0, "suspicious": 0, "clean": 0, "error": 0}
+    groups = {"indicators": [], "clean": [], "error": []}
     for item in results:
-        verdict = str(item.get("verdict", "unknown")).lower()
-        if verdict in counts:
-            counts[verdict] += 1
+        groups.get(item.get("status"), groups["indicators"]).append(item)
     with_limits = sum(1 for item in results if item.get("limits_exceeded"))
 
     lines = [
         "Phishing Email Analysis Report",
         "=" * 32,
-        f"Total emails processed: {total}",
-        f"phishing: {counts['phishing']}",
-        f"suspicious: {counts['suspicious']}",
-        f"clean: {counts['clean']}",
+        f"Total emails processed: {len(results)}",
+        f"With indicators: {len(groups['indicators'])}",
+        f"Clean: {len(groups['clean'])}",
     ]
-    if counts["error"]:
-        lines.append(f"error (not analyzed): {counts['error']}")
+    if groups["error"]:
+        lines.append(f"Not analyzed: {len(groups['error'])}")
     if with_limits:
-        lines.append(f"limits exceeded: {with_limits}")
+        lines.append(f"Limits exceeded: {with_limits}")
+
+    if groups["indicators"]:
+        lines += ["", "Emails with indicators:"]
+        lines += [
+            f"- {sanitize(item.get('file', 'unknown'))} ({_counts_text(_summary(item))})"
+            for item in groups["indicators"]
+        ]
+    if groups["clean"]:
+        lines += ["", "Clean emails:"]
+        lines += [f"- {sanitize(item.get('file', 'unknown'))}" for item in groups["clean"]]
+    if groups["error"]:
+        lines += ["", "Not analyzed:"]
+        lines += [f"- {sanitize(item.get('file', 'unknown'))}" for item in groups["error"]]
 
     if run_limits:
         lines += ["", "LIMITS EXCEEDED FOR THIS RUN:"]
@@ -184,31 +228,9 @@ def render_batch_report(results: list, run_limits: list = None, skipped_files: l
                 lines.append(f"    ... and {len(skipped_files) - MAX_LISTED_SKIPPED_FILES} more")
 
     lines += ["", "Detailed results:"]
-
     for item in results:
-        verdict = item.get("verdict", "unknown")
         lines.append(f"- File: {sanitize(item.get('file', 'unknown'))}")
-        lines.append(f"  Received at: {_received_at(item)}")
-        lines.append(f"  Verdict: {_verdict_text(item)}")
-        lines.append(f"  Risk level: {risk_level_from_verdict(verdict)}")
-        lines.extend(_limit_lines(item, indent="  "))
-        if str(verdict).lower() == "error":
-            lines.append("")
-            continue
-
-        summary, findings = _report_lines(item)
-        for level in SEVERITY_LEVELS:
-            if summary[level]:
-                lines.append(f"  {level.capitalize()} signals:")
-                for entry in summary[level]:
-                    lines.append(f"    - {entry}")
-
-        if not findings:
-            lines.append("  Findings: - No phishing indicators detected.")
-        else:
-            lines.append("  Findings:")
-            for finding in findings:
-                lines.append(f"    - {finding}")
+        lines.extend(f"  {line}" if line else "" for line in _message_lines(item))
         lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"

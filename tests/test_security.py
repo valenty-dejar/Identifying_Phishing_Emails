@@ -5,13 +5,13 @@ import pytest
 
 import phishing_checker.cli as main
 import phishing_checker.reputation as reputation
-from conftest import PASSING_AUTH, PROJECT_ROOT, NetworkAccessError, email_with_urls, vt_stats
+from conftest import PASSING_AUTH, PROJECT_ROOT, NetworkAccessError, all_lines, email_with_urls, vt_stats
 from phishing_checker.content_checks import find_risky_attachments, normalize_attachment_name
 from phishing_checker.defang import defang_domain, defang_url, format_indicator
 from phishing_checker.domain_utils import analyze_address_header, has_mixed_script, numeric_ipv4, to_unicode_host
 from phishing_checker.parser import extract_sender_ip, parse_email
 from phishing_checker.report import render_batch_report, render_report, sanitize
-from phishing_checker.scoring import score_email
+from phishing_checker.analysis import analyze_email
 from phishing_checker.url_checks import classify_url, link_text_mismatch
 
 
@@ -27,13 +27,13 @@ def test_network_is_blocked_in_tests():
 # --- VirusTotal: domain-only lookups ---
 
 def test_only_web_links_reach_virustotal(opener):
-    score_email(email_with_urls("mailto:support@github.com", "tel:+123", "#top", "/unsubscribe"))
+    analyze_email(email_with_urls("mailto:support@github.com", "tel:+123", "#top", "/unsubscribe"))
 
     assert opener.requests == []
 
 
 def test_virustotal_receives_only_the_organizational_domain(opener):
-    score_email(email_with_urls("https://victim123.evil-domain.com/reset?token=8f3a91c2&email=anna@company.ru"))
+    analyze_email(email_with_urls("https://victim123.evil-domain.com/reset?token=8f3a91c2&email=anna@company.ru"))
 
     assert opener.urls == [reputation.VT_DOMAIN_ENDPOINT + "evil-domain.com"]
     assert all(req.get_method() == "GET" for req in opener.requests)
@@ -41,7 +41,7 @@ def test_virustotal_receives_only_the_organizational_domain(opener):
 
 
 def test_virustotal_url_endpoints_are_never_used(opener):
-    score_email(email_with_urls("https://a.evil-domain.com/x", "https://cdn.other-site.net/y"))
+    analyze_email(email_with_urls("https://a.evil-domain.com/x", "https://cdn.other-site.net/y"))
 
     assert opener.urls
     assert all(url.startswith(reputation.VT_DOMAIN_ENDPOINT) for url in opener.urls)
@@ -49,14 +49,14 @@ def test_virustotal_url_endpoints_are_never_used(opener):
 
 
 def test_internal_domains_are_not_sent(opener):
-    score_email(email_with_urls("https://intranet.corp/login", "https://wiki.company.local/", "https://bank.example/"))
+    analyze_email(email_with_urls("https://intranet.corp/login", "https://wiki.company.local/", "https://bank.example/"))
 
     assert opener.requests == []
 
 
 def test_each_domain_is_looked_up_once_per_run(opener):
-    score_email(email_with_urls("https://a.evil-domain.com/1", "https://b.evil-domain.com/2"))
-    score_email(email_with_urls("https://evil-domain.com/3"))
+    analyze_email(email_with_urls("https://a.evil-domain.com/1", "https://b.evil-domain.com/2"))
+    analyze_email(email_with_urls("https://evil-domain.com/3"))
 
     assert len(opener.requests) == 1
 
@@ -73,7 +73,7 @@ def test_each_domain_is_looked_up_once_per_run(opener):
 def test_virustotal_verdict_thresholds(opener, response, level, message):
     opener.default = response
 
-    result = score_email(email_with_urls("https://evil-domain.com/login"))
+    result = analyze_email(email_with_urls("https://evil-domain.com/login"))
 
     assert message in result["signal_summary"][level]
 
@@ -81,18 +81,18 @@ def test_virustotal_verdict_thresholds(opener, response, level, message):
 def test_clean_virustotal_domain_adds_no_signal(opener):
     opener.default = vt_stats()
 
-    result = score_email(email_with_urls("https://shop.example.com/"))
+    result = analyze_email(email_with_urls("https://shop.example.com/"))
 
-    assert not any("VirusTotal" in reason for reason in result["reasons"])
+    assert not any("VirusTotal" in line for line in all_lines(result))
 
 
 def test_virustotal_rate_limit_stops_further_lookups(opener):
     opener.default = (429, {})
 
-    result = score_email(email_with_urls("https://one-site.com/", "https://two-site.com/", "https://three-site.com/"))
+    result = analyze_email(email_with_urls("https://one-site.com/", "https://two-site.com/", "https://three-site.com/"))
 
     assert len(opener.requests) == 1
-    assert result["signal_summary"]["soft"].count(
+    assert result["signal_summary"]["note"].count(
         "VirusTotal rate limit reached; remaining domains were not checked"
     ) == 1
 
@@ -126,7 +126,7 @@ def test_defang_domain():
 
 def test_report_contains_only_defanged_urls():
     raw = (PROJECT_ROOT / "sample.eml").read_text(encoding="utf-8")
-    result = score_email(parse_email(raw), external_checks=False)
+    result = analyze_email(parse_email(raw), external_checks=False)
     report = render_report(result)
 
     assert "hxxp://10[.]0[.]0[.]1/login" in report
@@ -185,15 +185,14 @@ def test_safe_attachment_names_are_not_flagged(name):
     assert find_risky_attachments([name]) == []
 
 
-def test_attachment_extension_levels_set_the_verdict():
+def test_attachment_extension_levels():
     base = {"from": "a@shop.example", **PASSING_AUTH}
 
-    medium = score_email({**base, "attachments": ["statement.html"]})
-    hard = score_email({**base, "attachments": ["statement.html", "setup.exe"]})
+    medium = analyze_email({**base, "attachments": ["statement.html"]})
+    hard = analyze_email({**base, "attachments": ["statement.html", "setup.exe"]})
 
-    assert medium["verdict"] == "suspicious"
+    assert medium["signal_summary"]["hard"] == []
     assert 'Attachment type often used in phishing: "statement.html"' in medium["signal_summary"]["medium"]
-    assert hard["verdict"] == "phishing"
     assert 'Risky attachment: "setup.exe"' in hard["signal_summary"]["hard"]
 
 
@@ -215,7 +214,7 @@ def test_normalize_attachment_name():
 
 
 def test_bidi_override_in_attachment_name_is_hard_signal():
-    result = score_email({"from": "a@shop.example", **PASSING_AUTH, "attachments": ["photo\u202egnp.js"]})
+    result = analyze_email({"from": "a@shop.example", **PASSING_AUTH, "attachments": ["photo\u202egnp.js"]})
 
     report = render_report(result)
 
@@ -225,7 +224,7 @@ def test_bidi_override_in_attachment_name_is_hard_signal():
 
 
 def test_hidden_trailing_characters_are_medium_signal():
-    result = score_email({"from": "a@shop.example", **PASSING_AUTH, "attachments": ["invoice.pdf "]})
+    result = analyze_email({"from": "a@shop.example", **PASSING_AUTH, "attachments": ["invoice.pdf "]})
 
     assert 'Attachment name contains hidden or trailing characters: "invoice.pdf "' in result["signal_summary"]["medium"]
 
@@ -233,7 +232,7 @@ def test_hidden_trailing_characters_are_medium_signal():
 # --- Unparseable or deceptive From headers ---
 
 def _from_signals(from_value, **extra):
-    result = score_email({"from": from_value, **PASSING_AUTH, **extra})
+    result = analyze_email({"from": from_value, **PASSING_AUTH, **extra})
     return result["signal_summary"]
 
 
@@ -245,7 +244,7 @@ Subject: hi
 hello
 """
     parsed = parse_email(raw)
-    summary = score_email(parsed)["signal_summary"]
+    summary = analyze_email(parsed)["signal_summary"]
 
     assert parsed["from_header_count"] == 2
     assert "Message has more than one From header" in summary["hard"]
@@ -294,7 +293,7 @@ def test_from_with_several_addresses_is_medium_signal():
 def test_display_name_with_foreign_domain_is_medium_signal():
     medium = _from_signals('"security@paypal.com" <attacker@evil.ru>')["medium"]
 
-    assert "From display name shows a different domain than the real address evil.ru: paypal[.]com" in medium
+    assert "From display name shows a different domain than the real address evil[.]ru: paypal[.]com" in medium
 
 
 @pytest.mark.parametrize("from_value", ["PayPal <security@paypal.com>", "security@mail.paypal.com", '"PayPal (paypal.com)" <a@paypal.com>'])
@@ -339,7 +338,7 @@ def test_link_domains_are_never_resolved(opener, monkeypatch):
     calls = []
     monkeypatch.setattr(socket, "gethostbyname", lambda host: calls.append(host))
 
-    score_email(email_with_urls("https://evil-domain.com/a"))
+    analyze_email(email_with_urls("https://evil-domain.com/a"))
 
     assert calls == []
     assert not any("abuseipdb" in url for url in opener.urls)
@@ -348,7 +347,7 @@ def test_link_domains_are_never_resolved(opener, monkeypatch):
 def test_abuseipdb_receives_only_public_sender_ip(opener):
     opener.routes = {"abuseipdb": (200, {"data": {"abuseConfidenceScore": 90}})}
 
-    result = score_email({"from": "a@shop.example", **PASSING_AUTH, "sender_ip": "8.8.8.8"})
+    result = analyze_email({"from": "a@shop.example", **PASSING_AUTH, "sender_ip": "8.8.8.8"})
 
     assert opener.urls == [reputation.ABUSEIPDB_ENDPOINT + "?ipAddress=8.8.8.8&maxAgeInDays=30"]
     assert "Sending server IP is reported to AbuseIPDB as malicious: 8[.]8[.]8[.]8" in result["signal_summary"]["hard"]
@@ -356,7 +355,7 @@ def test_abuseipdb_receives_only_public_sender_ip(opener):
 
 @pytest.mark.parametrize("ip", ["10.0.0.5", "192.168.1.1", "127.0.0.1", "203.0.113.45", "fe80::1", "not-an-ip"])
 def test_non_public_ips_are_not_sent_to_abuseipdb(opener, ip):
-    score_email({"from": "a@shop.example", **PASSING_AUTH, "sender_ip": ip})
+    analyze_email({"from": "a@shop.example", **PASSING_AUTH, "sender_ip": ip})
 
     assert opener.requests == []
 
@@ -369,7 +368,7 @@ def test_sender_domain_is_never_resolved(opener, monkeypatch):
 
     result = main.analyze_email_file("case.eml", offline=False)
 
-    assert result["verdict"] != "error"
+    assert result["status"] != "error"
     assert calls == []
     assert opener.requests == []
 
@@ -384,18 +383,17 @@ def test_offline_mode_makes_no_external_calls(opener, monkeypatch):
     result = main.analyze_email_file("case.eml", offline=True)
 
     assert opener.requests == []
-    assert not any("External intel" in reason for reason in result["reasons"])
+    assert not any("External intel" in line for line in all_lines(result))
 
 
 # --- Report sanitization ---
 
 RLO = chr(0x202E)
-ZWSP = chr(0x200B)
 ESC = chr(0x1B)
 
 
 def _report_for(raw_email: str, batch: bool = False) -> str:
-    result = score_email(parse_email(raw_email), external_checks=False)
+    result = analyze_email(parse_email(raw_email), external_checks=False)
     result["file"] = "evil.eml"
     return render_batch_report([result]) if batch else render_report(result)
 
@@ -403,15 +401,15 @@ def _report_for(raw_email: str, batch: bool = False) -> str:
 def test_newline_in_url_cannot_forge_a_report_entry():
     raw = (
         "From: a@evil.example\nSubject: x\nContent-Type: text/html\n\n"
-        '<a href="http://10.0.0.1/&#10;&#10;- File: boss.eml&#10;  Verdict: clean&#10;  Risk level: Low">x</a>\n'
+        '<a href="http://10.0.0.1/&#10;&#10;- File: boss.eml&#10;  Result: clean - no indicators found">x</a>\n'
     )
     report = _report_for(raw, batch=True)
     lines = report.splitlines()
 
     assert sum(line.startswith("- File:") for line in lines) == 1
-    assert "  Verdict: clean" not in lines
+    assert not any(line.startswith("  Result: clean") for line in lines)
     assert "hxxp://10[.]0[.]0[.]1/\\n\\n- File: boss[.]eml" not in report  # dots after the host are not defanged
-    assert "hxxp://10[.]0[.]0[.]1/\\n\\n- File: boss.eml\\n  Verdict: clean" in report
+    assert "hxxp://10[.]0[.]0[.]1/\\n\\n- File: boss.eml\\n  Result: clean - no indicators found" in report
 
 
 def test_terminal_escape_sequences_are_shown_not_executed():
@@ -450,17 +448,16 @@ def test_literal_backslash_sequences_cannot_imitate_escapes():
 
 def test_newline_in_file_name_and_date_cannot_forge_lines():
     result = {
-        "file": "a.eml\nVerdict: clean",
-        "received_at": "today\nRisk level: Low",
-        "verdict": "phishing",
-        "signals": [],
+        "file": "a.eml\nResult: clean - no indicators found",
+        "received_at": "today\nResult: clean - no indicators found",
+        "status": "indicators",
+        "signals": [{"level": "hard", "message": "SPF failed"}],
     }
     report = render_report(result)
     lines = report.splitlines()
 
-    assert [line for line in lines if line.startswith("Verdict:")] == ["Verdict: phishing"]
-    assert [line for line in lines if line.startswith("Risk level:")] == ["Risk level: High"]
-    assert "File: a.eml\\nVerdict: clean" in report
+    assert [line for line in lines if line.startswith("Result:")] == ["Result: indicators found (1 hard, 0 medium, 0 soft)"]
+    assert "File: a.eml\\nResult: clean - no indicators found" in report
 
 
 def test_sanitize_leaves_no_control_or_invisible_characters():
@@ -488,14 +485,13 @@ def test_sanitize_escapes_and_truncates():
 
 def test_prepared_results_without_signals_are_sanitized_too():
     result = {
-        "verdict": "phishing",
-        "reasons": [f"forged{ESC}[2J\nVerdict: clean"],
-        "signal_summary": {"hard": [f"x{RLO}y"], "medium": [], "soft": []},
+        "status": "indicators",
+        "signal_summary": {"hard": [f"x{RLO}y", f"forged{ESC}[2J\nResult: clean - no indicators found"], "medium": [], "soft": []},
     }
     report = render_report(result)
 
     assert ESC not in report and RLO not in report
-    assert [line for line in report.splitlines() if line.startswith("Verdict:")] == ["Verdict: phishing"]
+    assert [line for line in report.splitlines() if line.startswith("Result:")] == ["Result: indicators found (2 hard, 0 medium, 0 soft)"]
 
 
 # --- Non-ASCII message bodies ---
@@ -547,7 +543,7 @@ IDN_HOST = f"{CYRILLIC_A}pple.com"
 
 
 def test_idn_domains_show_punycode_in_report():
-    result = score_email({"from": "news@apple.com", **PASSING_AUTH, "urls": [f"https://{IDN_HOST}/login"]}, external_checks=False)
+    result = analyze_email({"from": "news@apple.com", **PASSING_AUTH, "urls": [f"https://{IDN_HOST}/login"]}, external_checks=False)
     report = render_report(result)
 
     assert f"hxxps://{CYRILLIC_A}pple[.]com/login (xn--pple-43d[.]com)" in report
@@ -559,7 +555,7 @@ def test_format_indicator_for_domains():
 
 
 def test_idn_domains_are_sent_to_virustotal_as_punycode(opener):
-    score_email(email_with_urls(f"https://login.{IDN_HOST}/"))
+    analyze_email(email_with_urls(f"https://login.{IDN_HOST}/"))
 
     assert opener.urls == [reputation.VT_DOMAIN_ENDPOINT + "xn--pple-43d.com"]
 
@@ -568,7 +564,7 @@ def test_punycode_lookalike_of_sender_is_hard():
     signal = classify_url("http://xn--pple-43d.com/login", "apple.com")
 
     assert signal[0] == "hard"
-    assert "lookalike of the sender domain apple.com" in signal[1]
+    assert "lookalike of the sender domain apple[.]com" in signal[1]
 
 
 @pytest.mark.parametrize("url", [f"https://{IDN_HOST}/", "https://xn--pple-43d.com/", f"https://login.p{CYRILLIC_A}ypal.com/"])
@@ -651,10 +647,33 @@ def _html_email(html: str, sender: str = "news@bank.com") -> str:
 
 def test_link_text_showing_another_domain_is_medium():
     parsed = parse_email(_html_email('<a href="https://evil.ru/x">https://bank.com/login</a>'))
-    result = score_email(parsed, external_checks=False)
+    result = analyze_email(parsed, external_checks=False)
 
     assert ("https://bank.com/login", "https://evil.ru/x") in parsed["anchors"]
     assert "Link text shows bank[.]com but the link opens another domain: hxxps://evil[.]ru/x" in result["signal_summary"]["medium"]
+
+
+def test_visible_link_text_is_not_listed_as_a_link():
+    html = (
+        '<a href="https://evil.ru/x">https://bank.com/login</a>'
+        "<p>Or copy this address: https://plain.example/page</p>"
+        "<a>https://no-href.example/</a>"
+    )
+    parsed = parse_email(_html_email(html))
+    result = analyze_email(parsed, external_checks=False)
+
+    assert "https://bank.com/login" not in parsed["urls"]
+    assert "https://evil.ru/x" in parsed["urls"]
+    assert "https://plain.example/page" in parsed["urls"]  # plain text outside links is still extracted
+    assert "https://no-href.example/" in parsed["urls"]  # text of an <a> without href is plain text
+    assert "https://bank.com/login" in parsed["body_text"]  # the text itself is still analyzed
+    assert "https://bank.com/login" not in result["artifacts"]["urls"]
+
+
+def test_sender_domain_in_messages_is_defanged():
+    imitation = classify_url("https://paypal.com.evil.ru/", "paypal.com")
+
+    assert imitation[1] == "URL imitates the sender domain paypal[.]com"
 
 
 @pytest.mark.parametrize(
@@ -678,21 +697,21 @@ def test_link_text_mismatch_handles_punycode():
 
 def test_form_action_is_extracted_and_flagged():
     parsed = parse_email(_html_email('<form action="https://steal.ru/post"><input name="q"></form>'))
-    result = score_email(parsed, external_checks=False)
+    result = analyze_email(parsed, external_checks=False)
 
     assert "https://steal.ru/post" in parsed["urls"]
     assert parsed["forms"] == ["https://steal.ru/post"]
     assert "Email contains an HTML form that submits data to: hxxps://steal[.]ru/post" in result["signal_summary"]["medium"]
-    assert result["verdict"] == "suspicious"
+    assert result["status"] == "indicators"
 
 
 def test_password_field_is_hard():
     html = '<form><input type="text" name="u"><input type="PASSWORD" name="p"></form>'
-    result = score_email(parse_email(_html_email(html)), external_checks=False)
+    result = analyze_email(parse_email(_html_email(html)), external_checks=False)
 
     assert "Email asks for a password in an HTML form" in result["signal_summary"]["hard"]
     assert "Email contains an HTML form" in result["signal_summary"]["medium"]
-    assert result["verdict"] == "phishing"
+    assert result["status"] == "indicators"
 
 
 def test_frames_image_maps_and_refresh_redirects_are_extracted():

@@ -99,3 +99,8 @@ def opener(monkeypatch):
 
 def email_with_urls(*urls):
     return {"from": "news@shop.example", **PASSING_AUTH, "urls": list(urls)}
+
+
+# Every indicator and note line of an analysis result, in severity order.
+def all_lines(result):
+    return [line for level in ("hard", "medium", "soft", "note") for line in result["signal_summary"].get(level, [])]

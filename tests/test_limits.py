@@ -4,12 +4,12 @@ import pytest
 
 import phishing_checker.cli as main
 import phishing_checker.reputation as reputation
-from conftest import PASSING_AUTH, FakeOpener, email_with_urls
+from conftest import PASSING_AUTH, FakeOpener, all_lines, email_with_urls
 from phishing_checker.auth_checks import parse_authentication_results
 from phishing_checker.limits import AnalysisLimits, describe_limit
 from phishing_checker.parser import parse_email
 from phishing_checker.report import render_batch_report, render_report
-from phishing_checker.scoring import score_email
+from phishing_checker.analysis import analyze_email
 
 
 class FakeClock:
@@ -138,12 +138,12 @@ def test_oversized_file_is_reported_and_not_analyzed(tmp_path):
     result = main.analyze_email_file(str(eml), offline=True, limits=AnalysisLimits(max_file_size=1000))
     report = render_report(result)
 
-    assert result["verdict"] == "error"
+    assert result["status"] == "error"
     assert _limit(result, "max_file_size")["value"] == eml.stat().st_size
-    assert "Verdict: error (not analyzed)" in report
-    assert "Risk level: Not analyzed" in report
+    assert "Result: not analyzed" in report
     assert "the file was not analyzed (raise with --max-size)" in report
-    assert "No phishing indicators" not in report
+    assert "clean" not in report
+    assert "Indicators:" not in report
 
 
 def test_oversized_file_is_never_read(tmp_path, monkeypatch):
@@ -163,11 +163,11 @@ def test_large_text_part_is_cut_reported_and_never_clean():
     limits = AnalysisLimits(max_text_part_size=100)
 
     parsed = parse_email(raw, limits)
-    result = score_email(parsed, external_checks=False, limits=limits)
+    result = analyze_email(parsed, external_checks=False, limits=limits)
 
     assert parsed["urls"] == []
     assert _limit(result, "max_text_part_size")["detail"] == "part 1 (text/plain)"
-    assert result["verdict"] == "suspicious"
+    assert result["status"] == "indicators"
     assert "Analysis incomplete: Text part size limit exceeded" in result["signal_summary"]["medium"]
 
 
@@ -177,12 +177,12 @@ def test_link_limit_is_reported_and_never_clean():
     limits = AnalysisLimits(max_urls=3)
 
     parsed = parse_email(raw, limits)
-    result = score_email(parsed, external_checks=False, limits=limits)
+    result = analyze_email(parsed, external_checks=False, limits=limits)
     record = _limit(result, "max_urls")
 
     assert len(parsed["urls"]) == 3
     assert (record["value"], record["max"]) == (5, 3)
-    assert result["verdict"] == "suspicious"
+    assert result["status"] == "indicators"
     assert describe_limit(record) == "Links: 5 found, limit 3 - only the first 3 were checked (raise with --max-urls)"
 
 
@@ -190,9 +190,9 @@ def test_overlong_url_is_not_analyzed_but_flagged():
     url = "http://10.0.0.1/" + "a" * 100
     email = {"from": "a@shop.example", **PASSING_AUTH, "urls": [url]}
 
-    result = score_email(email, external_checks=False, limits=AnalysisLimits(max_url_length=50))
+    result = analyze_email(email, external_checks=False, limits=AnalysisLimits(max_url_length=50))
 
-    assert not any("raw IP" in reason for reason in result["reasons"])
+    assert not any("raw IP" in line for line in all_lines(result))
     assert any(item.startswith("Abnormally long URL was not analyzed") for item in result["signal_summary"]["medium"])
     assert _limit(result, "max_url_length")["action"] == "1 link(s) longer than the limit were not analyzed"
 
@@ -215,7 +215,7 @@ def test_mime_part_limit_is_reported():
 def test_report_shows_exceeded_limits_block():
     links = " ".join(f"https://site{number}.example.net/" for number in range(5))
     limits = AnalysisLimits(max_urls=3)
-    result = score_email(parse_email(f"From: a@shop.example\nSubject: x\n\n{links}\n", limits), external_checks=False, limits=limits)
+    result = analyze_email(parse_email(f"From: a@shop.example\nSubject: x\n\n{links}\n", limits), external_checks=False, limits=limits)
     result["file"] = "spam.eml"
 
     single = render_report(result)
@@ -223,7 +223,7 @@ def test_report_shows_exceeded_limits_block():
 
     line = "- Links: 5 found, limit 3 - only the first 3 were checked (raise with --max-urls)"
     assert "LIMITS EXCEEDED (analysis is incomplete):" in single and line in single
-    assert "limits exceeded: 1" in batch and f"  {line}" in batch
+    assert "Limits exceeded: 1" in batch and f"  {line}" in batch
 
 
 # --- Error isolation ---
@@ -247,29 +247,29 @@ def test_broken_file_does_not_stop_the_batch(tmp_path, monkeypatch, capsys):
     report = output.read_text(encoding="utf-8")
     stderr = capsys.readouterr().err
 
-    assert "error (not analyzed): 1" in report
+    assert "Not analyzed: 1" in report
     assert "Error: analysis failed: RecursionError: too deep" in report
-    assert "- File: good.eml" in report and "clean: 1" in report
+    assert "- File: good.eml" in report and "With indicators: 1" in report
     assert "Warning: 1 file(s) could not be analyzed:" in stderr
 
 
 # --- VirusTotal budget ---
 
 def test_vt_requests_per_run_are_limited(opener):
-    result = score_email(email_with_urls(*_links(*(f"site{n}-example.net" for n in range(6)))))
+    result = analyze_email(email_with_urls(*_links(*(f"site{n}-example.net" for n in range(6)))))
     record = _limit(result, "vt_max_requests")
 
     assert len(opener.requests) == 4
     assert record["action"] == "2 domain(s) of this email were not checked in VirusTotal"
     assert record["hint"] == "use --vt-wait to check all domains"
-    assert "VirusTotal request limit per run reached; some domains were not checked" in result["signal_summary"]["soft"]
+    assert "VirusTotal request limit per run reached; some domains were not checked" in result["signal_summary"]["note"]
 
 
 def test_cached_domains_do_not_use_the_budget(opener):
     reputation.configure_virustotal(max_requests=1)
 
-    first = score_email(email_with_urls(*_links("evil-domain.com")))
-    second = score_email(email_with_urls(*_links("login.evil-domain.com")))
+    first = analyze_email(email_with_urls(*_links("evil-domain.com")))
+    second = analyze_email(email_with_urls(*_links("login.evil-domain.com")))
 
     assert len(opener.requests) == 1
     assert not first["limits_exceeded"] and not second["limits_exceeded"]
@@ -280,16 +280,16 @@ def test_most_suspicious_domains_are_checked_first(opener):
     email = {"from": "news@paypal.com", **PASSING_AUTH,
              "urls": ["https://cdn.other-site.net/logo", "https://paypal-secure-login.ru/"]}
 
-    score_email(email)
+    analyze_email(email)
 
     assert opener.urls == [reputation.VT_DOMAIN_ENDPOINT + "paypal-secure-login.ru"]
 
 
 def test_sender_domain_is_skipped_only_when_dmarc_passes(opener):
-    score_email({"from": "news@paypal.com", **PASSING_AUTH, "urls": ["https://www.paypal.com/"]})
+    analyze_email({"from": "news@paypal.com", **PASSING_AUTH, "urls": ["https://www.paypal.com/"]})
     assert opener.requests == []
 
-    score_email({"from": "news@paypal.com", "spf": "pass", "dkim": "pass", "dmarc": "fail",
+    analyze_email({"from": "news@paypal.com", "spf": "pass", "dkim": "pass", "dmarc": "fail",
                  "urls": ["https://www.paypal.com/"]})
     assert opener.urls == [reputation.VT_DOMAIN_ENDPOINT + "paypal.com"]
 
@@ -297,7 +297,7 @@ def test_sender_domain_is_skipped_only_when_dmarc_passes(opener):
 def test_vt_domains_per_email_limit(opener):
     reputation.configure_virustotal(max_requests=50)
 
-    result = score_email(email_with_urls(*_links(*(f"site{n}-example.net" for n in range(12)))))
+    result = analyze_email(email_with_urls(*_links(*(f"site{n}-example.net" for n in range(12)))))
     record = _limit(result, "max_vt_domains_per_email")
 
     assert len(opener.requests) == 10
@@ -307,7 +307,7 @@ def test_vt_domains_per_email_limit(opener):
 def test_vt_wait_checks_every_domain_and_spaces_requests(opener, clock):
     reputation.configure_virustotal(max_requests=1, wait=True, requests_per_minute=4)
 
-    result = score_email(email_with_urls(*_links("one-site.com", "two-site.com", "three-site.com")))
+    result = analyze_email(email_with_urls(*_links("one-site.com", "two-site.com", "three-site.com")))
 
     assert len(opener.requests) == 3
     assert clock.sleeps == [15.0, 15.0]
@@ -335,7 +335,7 @@ def test_external_time_limit_stops_lookups(monkeypatch, clock):
     monkeypatch.setenv("VT_API_KEY", "test-vt-key")
     reputation.configure_virustotal(max_requests=10)
 
-    result = score_email(
+    result = analyze_email(
         email_with_urls(*_links("one-site.com", "two-site.com", "three-site.com")),
         limits=AnalysisLimits(max_external_seconds=30),
     )
@@ -343,4 +343,4 @@ def test_external_time_limit_stops_lookups(monkeypatch, clock):
 
     assert len(slow.requests) == 2
     assert record["action"] == "1 external lookup(s) were skipped"
-    assert "External checks stopped by the time limit; some lookups were skipped" in result["signal_summary"]["soft"]
+    assert "External checks stopped by the time limit; some lookups were skipped" in result["signal_summary"]["note"]

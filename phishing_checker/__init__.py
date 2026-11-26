@@ -5,7 +5,7 @@ import sys
 if sys.version_info < (3, 11):
     sys.exit("Python 3.11 or newer is required.")
 
+from .analysis import analyze_email
 from .parser import parse_email
-from .scoring import score_email
 
-__all__ = ["parse_email", "score_email"]
+__all__ = ["analyze_email", "parse_email"]
