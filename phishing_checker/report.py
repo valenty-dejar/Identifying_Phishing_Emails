@@ -72,10 +72,6 @@ def _summary(result: dict) -> dict:
     return {level: [sanitize(item) for item in signal_summary.get(level, [])] for level in REPORT_LEVELS}
 
 
-def _received_at(result: dict) -> str:
-    return sanitize(result.get("received_at") or result.get("date") or "unknown")
-
-
 def _counts_text(summary: dict) -> str:
     return ", ".join(f"{len(summary[level])} {level}" for level in INDICATOR_LEVELS)
 
@@ -90,44 +86,8 @@ def _status_text(result: dict, summary: dict) -> str:
     return f"indicators found ({_counts_text(summary)})"
 
 
-# Limit warnings for one message, e.g.
-# "- Links: 15000 found, limit 1000 - only the first 1000 were checked (raise with --max-urls)".
-def _limit_lines(result: dict) -> list:
-    records = result.get("limits_exceeded") or []
-    lines = []
-    if result.get("error"):
-        lines.append(f"Error: {sanitize(result['error'])}")
-    if records:
-        lines.append("LIMITS EXCEEDED (analysis is incomplete):")
-        lines.extend(f"- {sanitize(describe_limit(record), limit=None)}" for record in records)
-    return lines
-
-
-def _indicator_lines(result: dict, summary: dict) -> list:
-    lines = ["Indicators:"]
-    if result.get("status") == "clean":
-        lines.append("- None: every check passed, the message is clean.")
-    else:
-        for level in INDICATOR_LEVELS:
-            lines.append(f"{level.capitalize()}:")
-            items = summary[level] or ["None"]
-            lines.extend(f"- {item}" for item in items)
-    if summary["note"]:
-        lines += ["", "Notes (about the analysis, not the message):"]
-        lines.extend(f"- {item}" for item in summary["note"])
-    return lines
-
-
-def _listed(title: str, values: list, kind: str) -> list:
-    if not values:
-        return [f"{title}: none"]
-    lines = [f"{title} ({len(values)}):"]
-    lines.extend(f"- {sanitize(format_indicator(value, kind))}" for value in values)
-    return lines
-
-
-# Everything extracted from the message, defanged and sanitized, whether or not it raised an indicator.
-def _artifact_lines(artifacts: dict) -> list:
+# Artifacts as (title, value) pairs: a string for single values, a list for listed ones.
+def _artifact_entries(artifacts: dict) -> list:
     if not artifacts:
         return []
 
@@ -137,40 +97,107 @@ def _artifact_lines(artifacts: dict) -> list:
         shown = sanitize(defang_domain(value))
         return f"{shown} (domain {sanitize(format_indicator(domain, 'domain'))})" if domain else shown
 
+    def listed(values: list, kind: str) -> list:
+        return [sanitize(format_indicator(value, kind)) for value in values]
+
     auth = artifacts.get("authentication") or {}
     sender_ip = artifacts.get("sender_ip")
-    lines = [
-        "Artifacts:",
-        f"Subject: {sanitize(artifacts.get('subject')) or 'none'}",
-        f"From: {address(artifacts.get('from', ''), artifacts.get('sender_domain', ''))}",
-        f"Reply-To: {address(artifacts.get('reply_to', ''), artifacts.get('reply_to_domain', ''))}",
-        f"Sending server IP: {sanitize(format_indicator(sender_ip, 'ip')) if sender_ip else 'unknown'}",
-        "Authentication: " + ", ".join(f"{method.upper()} {sanitize(result)}" for method, result in auth.items()),
+    entries = [
+        ("Subject", sanitize(artifacts.get("subject")) or "none"),
+        ("From", address(artifacts.get("from", ""), artifacts.get("sender_domain", ""))),
+        ("Reply-To", address(artifacts.get("reply_to", ""), artifacts.get("reply_to_domain", ""))),
+        ("Sending server IP", sanitize(format_indicator(sender_ip, "ip")) if sender_ip else "unknown"),
+        ("Authentication", ", ".join(f"{method.upper()} {sanitize(result)}" for method, result in auth.items())),
+        ("Links", listed(artifacts.get("urls", []), "url")),
+        ("Link domains", listed(artifacts.get("link_domains", []), "domain")),
     ]
-    lines += _listed("Links", artifacts.get("urls", []), "url")
-    lines += _listed("Link domains", artifacts.get("link_domains", []), "domain")
     if artifacts.get("link_ips"):
-        lines += _listed("IP addresses in links", artifacts["link_ips"], "ip")
-    attachments = artifacts.get("attachments", [])
-    lines += _listed("Attachments", [f'"{name}"' for name in attachments], "text")
+        entries.append(("IP addresses in links", listed(artifacts["link_ips"], "ip")))
+    entries.append(("Attachments", [sanitize(f'"{name}"') for name in artifacts.get("attachments", [])]))
+    return entries
+
+
+# What a report shows for one message, every value already sanitized and defanged.
+# Shared by the text and PDF reports, so both always show the same content.
+def message_view(result: dict) -> dict:
+    summary = _summary(result)
+    return {
+        "file": sanitize(result.get("file", "unknown")),
+        "received_at": sanitize(result.get("received_at") or result.get("date") or "unknown"),
+        "status": result.get("status"),
+        "status_text": _status_text(result, summary),
+        "counts_text": _counts_text(summary),
+        "error": sanitize(result["error"]) if result.get("error") else "",
+        "limits": [sanitize(describe_limit(record), limit=None) for record in result.get("limits_exceeded") or []],
+        "indicators": {level: summary[level] for level in INDICATOR_LEVELS},
+        "notes": summary["note"],
+        "artifacts": _artifact_entries(result.get("artifacts") or {}),
+    }
+
+
+# What a report for several files shows before the per-message details.
+def batch_view(results: list, run_limits: list = None, skipped_files: list = None) -> dict:
+    run_limits = run_limits or []
+    skipped_files = skipped_files or []
+    messages = [message_view(item) for item in results]
+    groups = {"indicators": [], "clean": [], "error": []}
+    for view in messages:
+        groups.get(view["status"], groups["indicators"]).append(view)
+    return {
+        "total": len(messages),
+        "groups": groups,
+        "with_limits": sum(1 for item in results if item.get("limits_exceeded")),
+        "run_limits": [sanitize(describe_limit(record), limit=None) for record in run_limits],
+        "skipped_files": [sanitize(name) for name in skipped_files[:MAX_LISTED_SKIPPED_FILES]],
+        "more_skipped": max(0, len(skipped_files) - MAX_LISTED_SKIPPED_FILES),
+        "messages": messages,
+    }
+
+
+# --- Text rendering ---
+
+def _artifact_lines(entries: list) -> list:
+    if not entries:
+        return []
+    lines = ["Artifacts:"]
+    for title, value in entries:
+        if isinstance(value, str):
+            lines.append(f"{title}: {value}")
+        elif not value:
+            lines.append(f"{title}: none")
+        else:
+            lines.append(f"{title} ({len(value)}):")
+            lines.extend(f"- {item}" for item in value)
     return lines
 
 
 # The block for one message, without the "File:" line.
-def _message_lines(result: dict) -> list:
-    summary = _summary(result)
-    lines = [
-        f"Received at: {_received_at(result)}",
-        f"Result: {_status_text(result, summary)}",
-    ]
-    limit_lines = _limit_lines(result)
+def _message_lines(view: dict) -> list:
+    lines = [f"Received at: {view['received_at']}", f"Result: {view['status_text']}"]
+    limit_lines = []
+    if view["error"]:
+        limit_lines.append(f"Error: {view['error']}")
+    if view["limits"]:
+        limit_lines.append("LIMITS EXCEEDED (analysis is incomplete):")
+        limit_lines.extend(f"- {line}" for line in view["limits"])
     if limit_lines:
         lines += [""] + limit_lines
-    if result.get("status") == "error":
+    if view["status"] == "error":
         # Nothing was analyzed: an empty indicator list must not read as "clean".
         return lines
-    lines += [""] + _indicator_lines(result, summary)
-    artifact_lines = _artifact_lines(result.get("artifacts") or {})
+
+    lines += ["", "Indicators:"]
+    if view["status"] == "clean":
+        lines.append("- None: every check passed, the message is clean.")
+    else:
+        for level in INDICATOR_LEVELS:
+            lines.append(f"{level.capitalize()}:")
+            lines.extend(f"- {item}" for item in view["indicators"][level] or ["None"])
+    if view["notes"]:
+        lines += ["", "Notes (about the analysis, not the message):"]
+        lines.extend(f"- {item}" for item in view["notes"])
+
+    artifact_lines = _artifact_lines(view["artifacts"])
     if artifact_lines:
         lines += [""] + artifact_lines
     return lines
@@ -178,59 +205,50 @@ def _message_lines(result: dict) -> list:
 
 # Render a human-readable report for one message.
 def render_report(result: dict) -> str:
-    lines = [f"File: {sanitize(result.get('file', 'unknown'))}"] + _message_lines(result)
-    return "\n".join(lines)
+    view = message_view(result)
+    return "\n".join([f"File: {view['file']}"] + _message_lines(view))
 
 
 # Render a consolidated report for multiple email files in one batch run.
 # run_limits: limits exceeded by the run itself (too many files); skipped_files: files not analyzed.
 def render_batch_report(results: list, run_limits: list = None, skipped_files: list = None) -> str:
-    run_limits = run_limits or []
-    skipped_files = skipped_files or []
-    groups = {"indicators": [], "clean": [], "error": []}
-    for item in results:
-        groups.get(item.get("status"), groups["indicators"]).append(item)
-    with_limits = sum(1 for item in results if item.get("limits_exceeded"))
-
+    view = batch_view(results, run_limits, skipped_files)
+    groups = view["groups"]
     lines = [
         "Phishing Email Analysis Report",
         "=" * 32,
-        f"Total emails processed: {len(results)}",
+        f"Total emails processed: {view['total']}",
         f"With indicators: {len(groups['indicators'])}",
         f"Clean: {len(groups['clean'])}",
     ]
     if groups["error"]:
         lines.append(f"Not analyzed: {len(groups['error'])}")
-    if with_limits:
-        lines.append(f"Limits exceeded: {with_limits}")
+    if view["with_limits"]:
+        lines.append(f"Limits exceeded: {view['with_limits']}")
 
     if groups["indicators"]:
         lines += ["", "Emails with indicators:"]
-        lines += [
-            f"- {sanitize(item.get('file', 'unknown'))} ({_counts_text(_summary(item))})"
-            for item in groups["indicators"]
-        ]
+        lines += [f"- {message['file']} ({message['counts_text']})" for message in groups["indicators"]]
     if groups["clean"]:
         lines += ["", "Clean emails:"]
-        lines += [f"- {sanitize(item.get('file', 'unknown'))}" for item in groups["clean"]]
+        lines += [f"- {message['file']}" for message in groups["clean"]]
     if groups["error"]:
         lines += ["", "Not analyzed:"]
-        lines += [f"- {sanitize(item.get('file', 'unknown'))}" for item in groups["error"]]
+        lines += [f"- {message['file']}" for message in groups["error"]]
 
-    if run_limits:
+    if view["run_limits"]:
         lines += ["", "LIMITS EXCEEDED FOR THIS RUN:"]
-        lines += [f"- {sanitize(describe_limit(record), limit=None)}" for record in run_limits]
-        if skipped_files:
+        lines += [f"- {line}" for line in view["run_limits"]]
+        if view["skipped_files"]:
             lines.append("  Files not analyzed:")
-            for name in skipped_files[:MAX_LISTED_SKIPPED_FILES]:
-                lines.append(f"    - {sanitize(name)}")
-            if len(skipped_files) > MAX_LISTED_SKIPPED_FILES:
-                lines.append(f"    ... and {len(skipped_files) - MAX_LISTED_SKIPPED_FILES} more")
+            lines += [f"    - {name}" for name in view["skipped_files"]]
+            if view["more_skipped"]:
+                lines.append(f"    ... and {view['more_skipped']} more")
 
     lines += ["", "Detailed results:"]
-    for item in results:
-        lines.append(f"- File: {sanitize(item.get('file', 'unknown'))}")
-        lines.extend(f"  {line}" if line else "" for line in _message_lines(item))
+    for message in view["messages"]:
+        lines.append(f"- File: {message['file']}")
+        lines.extend(f"  {line}" if line else "" for line in _message_lines(message))
         lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"

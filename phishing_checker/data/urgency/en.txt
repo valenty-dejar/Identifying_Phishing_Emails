@@ -1,0 +1,26 @@
+# Urgency and pressure phrases in English.
+# One phrase per line. Words match whole words, case-insensitively; a trailing "*" also matches
+# any ending ("suspend*" matches "suspended", "suspension"). Add a <language-code>.txt file to
+# this folder to check another language.
+urgent*
+immediately
+action required
+verify now
+within 24 hours
+within 48 hours
+suspend*
+locked
+pay now
+security alert
+critical
+final notice
+review required
+confirm your account
+update your credentials
+account verification
+restricted access
+important notice
+access limited
+payment due
+invoice overdue
+unusual activity

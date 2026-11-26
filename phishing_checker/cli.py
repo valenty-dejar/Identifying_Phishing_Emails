@@ -1,14 +1,16 @@
 import argparse
+import errno
 import math
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 
+from phishing_checker.analysis import analyze_email, vt_candidates
 from phishing_checker.limits import DEFAULT_LIMITS, MB, AnalysisLimits, describe_limit, limit_exceeded
 from phishing_checker.parser import parse_email
 from phishing_checker.report import render_batch_report, render_report, sanitize
 from phishing_checker.reputation import configure_virustotal
-from phishing_checker.analysis import analyze_email, vt_candidates
 
 # Raw bytes: each MIME part is decoded with its own declared charset by the parser.
 def read_email_file(path: str) -> bytes:
@@ -142,6 +144,46 @@ def _positive_float(value: str) -> float:
         raise argparse.ArgumentTypeError("must be a positive number")
     return number
 
+# Report paths: (text path, PDF path or None).
+# Without --output the name carries the date and time, so runs never collide:
+# phishing_report_20261126-153000.txt (a counter is added if that name is taken).
+# --output report, report.txt or report.pdf all give report.txt and report.pdf.
+def report_paths(output: str | None, pdf: bool, now: datetime | None = None) -> tuple[Path, Path | None]:
+    if output:
+        text_path = Path(output)
+        if text_path.suffix.lower() == ".pdf" or not text_path.suffix:
+            text_path = text_path.with_suffix(".txt")
+    else:
+        stem = f"phishing_report_{(now or datetime.now()):%Y%m%d-%H%M%S}"
+        text_path = Path(f"{stem}.txt")
+        counter = 2
+        while text_path.exists() or (pdf and text_path.with_suffix(".pdf").exists()):
+            text_path = Path(f"{stem}-{counter}.txt")
+            counter += 1
+    return text_path, text_path.with_suffix(".pdf") if pdf else None
+
+
+# Write a report readable only by its owner (0600). An existing file is replaced only with
+# overwrite=True, and a symbolic link is never followed, so a link planted in a shared folder
+# cannot redirect the report to another file.
+def write_report_file(path: Path, data: bytes, overwrite: bool = False) -> None:
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    flags |= os.O_TRUNC if overwrite else os.O_EXCL
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        if hasattr(os, "fchmod"):
+            os.fchmod(handle.fileno(), 0o600)  # a replaced file keeps its old mode otherwise
+        handle.write(data)
+
+
+def _write_error(path: Path, exc: OSError) -> str:
+    if isinstance(exc, FileExistsError):
+        return f"{path} already exists; use --force to replace it or choose another --output"
+    if exc.errno == errno.ELOOP:
+        return f"{path} is a symbolic link; the report is not written through links"
+    return f"cannot write the report to {path}: {exc.strerror or exc}"
+
+
 def build_limits(args) -> AnalysisLimits:
     return AnalysisLimits(
         max_files=args.max_files,
@@ -166,7 +208,12 @@ def main(argv=None) -> int:
         description="Check one or many email files for phishing indicators.",
     )
     parser.add_argument("paths", nargs="+", help="One or more .eml files or directories with .eml files")
-    parser.add_argument("--output", default="phishing_report.txt", help="Path to the output text file")
+    parser.add_argument(
+        "--output",
+        help="Report file name (default: phishing_report_<date>-<time>.txt in the current folder)",
+    )
+    parser.add_argument("--pdf", action="store_true", help="Also write the report as a PDF next to the text file")
+    parser.add_argument("--force", action="store_true", help="Replace report files that already exist")
     parser.add_argument(
         "--offline",
         action="store_true",
@@ -218,18 +265,32 @@ def main(argv=None) -> int:
         for path, parsed, error in loaded
     ]
 
-    if len(results) == 1 and not run_limits:
-        report_text = render_report(results[0])
+    single = len(results) == 1 and not run_limits
+    reports = []
+    text_path, pdf_path = report_paths(args.output, args.pdf)
+    if single:
+        reports.append((text_path, render_report(results[0]).encode("utf-8")))
     else:
-        report_text = render_batch_report(results, run_limits, skipped_files)
+        reports.append((text_path, render_batch_report(results, run_limits, skipped_files).encode("utf-8")))
+    if pdf_path:
+        from phishing_checker.pdf_report import render_pdf_batch_report, render_pdf_report
 
-    output_path = Path(args.output)
-    try:
-        output_path.write_text(report_text, encoding="utf-8")
-    except OSError as exc:
-        print(f"Error: cannot write the report to {output_path}: {exc.strerror or exc}", file=sys.stderr)
-        return 2
-    print(f"Report written to: {output_path}", flush=True)
+        pdf = render_pdf_report(results[0]) if single else render_pdf_batch_report(results, run_limits, skipped_files)
+        reports.append((pdf_path, pdf))
+
+    if not args.force:
+        taken = [path for path, _ in reports if os.path.lexists(path)]
+        if taken:
+            for path in taken:
+                print(f"Error: {_write_error(path, FileExistsError())}", file=sys.stderr)
+            return 2
+    for path, data in reports:
+        try:
+            write_report_file(path, data, overwrite=args.force)
+        except OSError as exc:
+            print(f"Error: {_write_error(path, exc)}", file=sys.stderr)
+            return 2
+        print(f"Report written to: {path}", flush=True)
     for line in terminal_warnings(results, run_limits, skipped_files):
         print(line, file=sys.stderr)
     return 0

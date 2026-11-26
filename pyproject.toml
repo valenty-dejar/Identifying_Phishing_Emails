@@ -1,7 +1,7 @@
 [project]
 name = "phishing-email-analyzer"
 version = "0.1.0"
-description = "Offline triage of suspicious .eml messages by phishing risk"
+description = "Triage of suspicious .eml messages: phishing indicators by severity and message artifacts"
 readme = "README.md"
 requires-python = ">=3.11"
 # Version ranges for direct dependencies. Exact pinned versions with hashes
@@ -9,6 +9,9 @@ requires-python = ">=3.11"
 dependencies = [
     "beautifulsoup4>=4.12.3",
     "tldextract>=5.1",
+    "fpdf2>=2.8",
+    "uharfbuzz>=0.40",
+    "charset-normalizer>=3.3",
 ]
 
 [project.scripts]
@@ -22,7 +25,7 @@ build-backend = "setuptools.build_meta"
 packages = ["phishing_checker"]
 
 [tool.setuptools.package-data]
-phishing_checker = ["data/*.txt"]
+phishing_checker = ["data/*.txt", "data/urgency/*.txt", "fonts/*.ttf", "fonts/*.txt"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.3.0"]

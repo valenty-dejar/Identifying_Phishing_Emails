@@ -1,25 +1,15 @@
 import re
 import unicodedata
 
-from phishing_checker.config import RISKY_EXTENSIONS, SUSPICIOUS_EXTENSIONS, URGENT_KEYWORDS
+from phishing_checker.config import RISKY_EXTENSIONS, SUSPICIOUS_EXTENSIONS
 
-# Characters that change the visual order of text. 
-# "invoice\u202egpj.exe" is displayed as "invoiceexe.jpg".
-BIDI_CONTROL_CHARS = set(
-    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
-)
+# Characters that reorder the text around them: "invoice\u202egpj.exe" is displayed as "invoiceexe.jpg".
+# The plain direction marks (U+200E, U+200F, U+061C) are common in Hebrew and Arabic file names and
+# reorder nothing on their own; they are reported as hidden characters instead.
+DIRECTION_OVERRIDE_CHARS = set("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 # NTFS alternate data stream suffix: "invoice.exe::$DATA" is saved as "invoice.exe".
 _NTFS_STREAM_RE = re.compile(r"::\$data$", re.IGNORECASE)
-
-
-def find_urgency_keywords(body_text: str) -> list[str]:
-    lower_text = body_text.lower()
-    matches = []
-    for keyword in URGENT_KEYWORDS:
-        if keyword in lower_text:
-            matches.append(keyword)
-    return matches
 
 
 # Quoted name, so trailing spaces and dots stay visible: "invoice.exe ".
@@ -67,7 +57,7 @@ def analyze_attachments(attachments: list[str]) -> list[tuple[str, str, str]]:
     findings: list[tuple[str, str, str]] = []
     for name in attachments:
         shown = visible_name(name)
-        if any(char in BIDI_CONTROL_CHARS for char in name):
+        if any(char in DIRECTION_OVERRIDE_CHARS for char in name):
             findings.append(("hard", "Attachment name uses text-direction override characters", shown))
         elif normalize_attachment_name(name) != name:
             findings.append(("medium", "Attachment name contains hidden or trailing characters", shown))

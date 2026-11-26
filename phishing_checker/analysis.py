@@ -4,7 +4,6 @@ from phishing_checker.auth_checks import AUTH_METHODS
 from phishing_checker.content_checks import (
     analyze_attachments,
     find_risky_attachments,
-    find_urgency_keywords,
     visible_name,
 )
 from phishing_checker.defang import defang_domain, format_indicator
@@ -24,6 +23,7 @@ from phishing_checker.domain_utils import (
 from phishing_checker.limits import CONTENT_LIMITS, DEFAULT_LIMITS, AnalysisLimits, limit_exceeded
 from phishing_checker.reputation import check_abuseipdb, check_external_reputation, start_email_budget
 from phishing_checker.url_checks import classify_url, link_text_mismatch, web_host
+from phishing_checker.urgency import find_urgency_phrases
 
 # How each SPF/DKIM/DMARC result recorded by the receiving server maps to a severity.
 # "pass" produces no signal; results not listed here are treated as soft.
@@ -306,9 +306,8 @@ def analyze_email(
         add_signal("note", "External checks stopped by the time limit; some lookups were skipped")
 
     # Pressure phrases are a common lure but not malicious by themselves.
-    urgency_matches = find_urgency_keywords(email_data.get("body_text", ""))
-    if urgency_matches:
-        add_signal("medium", f"Urgency keywords found: {', '.join(urgency_matches)}")
+    for language, phrases in find_urgency_phrases(email_data.get("body_text", "")).items():
+        add_signal("medium", f"Urgency keywords found ({language})", ", ".join(phrases))
 
     # Attachments: risky file types and names disguised with hidden characters.
     attachments = email_data.get("attachments", [])

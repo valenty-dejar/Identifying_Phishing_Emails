@@ -5,6 +5,7 @@ from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
 from typing import Any
 
+import charset_normalizer
 from bs4 import BeautifulSoup
 
 from phishing_checker.auth_checks import parse_auth_results
@@ -30,7 +31,9 @@ def decode_header_value(value: str) -> str:
     except Exception:
         return value
 
-# Decode one MIME part using the declared charset and common fallbacks.
+# Decode one MIME part: the declared charset first, then UTF-8. When neither fits (the charset is
+# missing or wrong), the encoding is detected from the bytes, so a Russian, Hebrew or Arabic text in
+# windows-1251, windows-1255 or windows-1256 without a declared charset is still read correctly.
 def decode_mime_part(part: Any) -> str:
     payload = part.get_payload(decode=True)
 
@@ -40,23 +43,17 @@ def decode_mime_part(part: Any) -> str:
             return payload_obj
         return ""
 
-    charset = (part.get_content_charset() or "utf-8").lower()
-    encodings = [
-        charset,
-        "utf-8",
-        "cp1252",
-        "windows-1251",
-        "iso-8859-1",
-        "latin-1",
-    ]
-
-    for enc in encodings:
+    declared = part.get_content_charset()
+    for encoding in ([declared] if declared else []) + ["utf-8"]:
         try:
-            return payload.decode(enc)
+            return payload.decode(encoding)
         except (LookupError, UnicodeDecodeError, ValueError):
             continue
 
-    return payload.decode("utf-8", errors="replace")
+    detected = charset_normalizer.from_bytes(payload).best()
+    if detected is not None:
+        return str(detected)
+    return payload.decode("latin-1")  # maps every byte, never fails
 
 # Normalize text by removing repeated whitespace and empty lines so the resulting body is easier to analyze.
 def normalize_text(text: str) -> str:

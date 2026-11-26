@@ -24,7 +24,17 @@ def _load_extensions(filename: str) -> set[str]:
     return {"." + ext.lower().lstrip(".") for ext in _load_rule_list(filename)}
 
 
-URGENT_KEYWORDS = _load_rule_list("urgency_keywords.txt")
+# Urgency phrases per language: urgency/<language code>.txt -> {"en": [...], "ru": [...]}.
+# Every file in the folder is loaded, so adding a language needs no code change.
+def _load_urgency_keywords() -> dict[str, list[str]]:
+    folder = DATA_DIR / "urgency"
+    names = sorted(entry.name for entry in folder.iterdir() if entry.name.endswith(".txt")) if folder.is_dir() else []
+    if not names:
+        raise RuntimeError(f"No urgency phrase files found in {folder}")
+    return {name[: -len(".txt")]: _load_rule_list(f"urgency/{name}") for name in names}
+
+
+URGENCY_KEYWORDS = _load_urgency_keywords()
 # Hard signal: files that run code when opened.
 RISKY_EXTENSIONS = _load_extensions("risky_extensions.txt")
 # Medium signal: containers and web pages that are common in phishing but also in normal mail.
@@ -32,7 +42,7 @@ SUSPICIOUS_EXTENSIONS = _load_extensions("suspicious_extensions.txt") - RISKY_EX
 SHORT_URL_HOSTS = set(_load_rule_list("short_url_hosts.txt"))
 
 __all__ = [
-    "URGENT_KEYWORDS",
+    "URGENCY_KEYWORDS",
     "RISKY_EXTENSIONS",
     "SUSPICIOUS_EXTENSIONS",
     "SHORT_URL_HOSTS",

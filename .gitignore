@@ -20,4 +20,5 @@ htmlcov/
 .DS_Store
 
 # Local generated output
-phishing_report.txt
+phishing_report*.txt
+phishing_report*.pdf
