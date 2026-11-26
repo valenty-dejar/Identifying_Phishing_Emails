@@ -153,7 +153,7 @@ The report is written to `phishing_report.txt` by default (ignored by git).
 
 ## Installation
 
-Python 3.12 or newer is recommended: the email parser handles untrusted input, and older versions no longer receive security fixes. Python 3.9+ still runs, with a warning.
+Requires Python 3.12 or newer.
 
 Dependencies are pinned to exact versions with hashes:
 

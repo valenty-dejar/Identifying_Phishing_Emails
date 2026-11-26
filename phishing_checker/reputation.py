@@ -2,7 +2,6 @@ import ipaddress
 import json
 import os
 import time
-from typing import Dict, Optional, Tuple
 from urllib import error, request
 from urllib.parse import quote, urlencode
 
@@ -32,8 +31,8 @@ _SERVICE_NAMES = {"virustotal": "VirusTotal", "abuseipdb": "AbuseIPDB"}
 _now = time.monotonic
 _sleep = time.sleep
 
-_cache: Dict[Tuple[str, str], dict] = {}
-_stopped_services: Dict[str, dict] = {}
+_cache: dict[tuple[str, str], dict] = {}
+_stopped_services: dict[str, dict] = {}
 
 # VirusTotal request budget for one run. The free API allows 4 requests per minute:
 # by default at most vt_max_requests lookups are made and the rest are reported as not checked;
@@ -48,7 +47,7 @@ def configure_virustotal(max_requests: int = 4, wait: bool = False, requests_per
     _vt.update({"max_requests": max_requests, "wait": wait, "requests_per_minute": requests_per_minute})
 
 
-def start_email_budget(max_seconds: Optional[float]) -> None:
+def start_email_budget(max_seconds: float | None) -> None:
     _email_time.update({"limit": max_seconds, "spent": 0.0})
 
 
@@ -81,7 +80,7 @@ _OPENER = request.build_opener(_RefuseRedirects)
 # GET a JSON API. Returns (status, payload) where status is "ok", "not_found",
 # "rate_limited", "unauthorized" or "unavailable". The time spent counts against the
 # per-message limit for external checks.
-def _request_json(url: str, headers: Dict[str, str]) -> Tuple[str, Optional[dict]]:
+def _request_json(url: str, headers: dict[str, str]) -> tuple[str, dict | None]:
     req = request.Request(url, headers=headers, method="GET")
     started = _now()
     try:
@@ -105,7 +104,7 @@ def _request_json(url: str, headers: Dict[str, str]) -> Tuple[str, Optional[dict
 
 # Enforce the VirusTotal budget before a request: returns a status when the lookup must be
 # skipped, otherwise waits if needed (wait mode) and counts the request.
-def _take_virustotal_slot() -> Optional[dict]:
+def _take_virustotal_slot() -> dict | None:
     if not _vt["wait"]:
         if _vt["made"] >= _vt["max_requests"]:
             return status_response("budget_exhausted", "VirusTotal request limit per run reached", "VirusTotal")

@@ -1,5 +1,4 @@
 from difflib import SequenceMatcher
-from typing import Optional, Tuple
 from urllib.parse import urlparse
 
 from phishing_checker.config import SHORT_URL_HOSTS
@@ -15,7 +14,7 @@ WEB_SCHEMES = {"http", "https"}
 MIN_BRAND_LABEL_LENGTH = 4
 
 # (severity, message, indicator). The indicator is the raw URL; the scorer defangs it for reports.
-UrlSignal = Optional[Tuple[str, str, str]]
+UrlSignal = tuple[str, str, str] | None
 
 def is_same_or_subdomain(host: str, domain: str) -> bool:
     host = normalize_host(host)

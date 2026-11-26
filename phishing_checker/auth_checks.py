@@ -1,5 +1,5 @@
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 AUTH_METHODS = ("spf", "dkim", "dmarc")
 
@@ -52,12 +52,12 @@ def _normalize_result(result: str) -> str:
 
 
 # Parse one Authentication-Results header value (RFC 8601)
-def parse_authentication_results(value: str) -> Dict[str, str]:
+def parse_authentication_results(value: str) -> dict[str, str]:
     if not value:
         return {}
 
     parts = _strip_comments(str(value)).split(";")
-    found: Dict[str, List[str]] = {}
+    found: dict[str, list[str]] = {}
 
     # The first part is the authserv-id of the server that added the header.
     for resinfo in parts[1:]:
@@ -66,7 +66,7 @@ def parse_authentication_results(value: str) -> Dict[str, str]:
             method = match.group(1).lower()
             found.setdefault(method, []).append(_normalize_result(match.group(2)))
 
-    results: Dict[str, str] = {}
+    results: dict[str, str] = {}
 
     for method, values in found.items():
         results[method] = "pass" if "pass" in values else values[0]
@@ -74,7 +74,7 @@ def parse_authentication_results(value: str) -> Dict[str, str]:
 
 
 # Received-SPF
-def parse_received_spf(value: str) -> Optional[str]:
+def parse_received_spf(value: str) -> str | None:
     if not value:
         return None
     match = re.match(r"\s*([a-z]+)", str(value), re.IGNORECASE)
@@ -84,7 +84,7 @@ def parse_received_spf(value: str) -> Optional[str]:
 # Read the SPF/DKIM/DMARC verdicts that the receiving mail server recorded for this message.
 # Only the topmost header is trusted: it was added by the last hop.
 # Headers further down could have been written by the sender and forged.
-def parse_auth_results(message: Any) -> Dict[str, str]:
+def parse_auth_results(message: Any) -> dict[str, str]:
     results = {method: "missing" for method in AUTH_METHODS}
 
     auth_headers = message.get_all("Authentication-Results") or []

@@ -1,4 +1,4 @@
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from phishing_checker.auth_checks import AUTH_METHODS
 from phishing_checker.content_checks import (
@@ -69,10 +69,10 @@ _VT_PRIORITY = {"medium": 0, "soft": 1, None: 2}
 # own domain when the message passed DMARC. url_signals reuses local URL results
 # already computed by the caller.
 def vt_candidates(
-    email_data: Dict[str, Any],
+    email_data: dict[str, Any],
     limits: AnalysisLimits = DEFAULT_LIMITS,
-    url_signals: Optional[Dict[str, Any]] = None,
-) -> List[Tuple[str, str]]:
+    url_signals: dict[str, Any] | None = None,
+) -> list[tuple[str, str]]:
     sender_domain = extract_domain(str(email_data.get("from") or ""))
     dmarc_passed = str(email_data.get("dmarc") or "").lower() == "pass"
     ranked = []
@@ -111,14 +111,14 @@ def _auth_reason(method: str, result: str) -> str:
 # The verdict is determined by the most severe signal present, not by numeric weights.
 # external_checks=False disables every network lookup (offline mode).
 def score_email(
-    email_data: Dict[str, Any],
+    email_data: dict[str, Any],
     external_checks: bool = True,
     limits: AnalysisLimits = DEFAULT_LIMITS,
-) -> Dict[str, Any]:
-    reasons: List[str] = []
-    signals: List[Dict[str, str]] = []
+) -> dict[str, Any]:
+    reasons: list[str] = []
+    signals: list[dict[str, str]] = []
     signal_summary = {"hard": [], "medium": [], "soft": []}
-    exceeded: List[Dict[str, Any]] = list(email_data.get("limits_exceeded", []))
+    exceeded: list[dict[str, Any]] = list(email_data.get("limits_exceeded", []))
 
     def add_signal(level: str, message: str, indicator: str = "", kind: str = "text") -> None:
         # Indicators stay raw in result["signals"]; reasons show them defanged.
@@ -188,7 +188,7 @@ def score_email(
     # URL checks: local heuristics for every link (over-long URLs are not parsed).
     sender_domain = extract_domain(from_value)
     long_urls = 0
-    url_signals: Dict[str, Any] = {}
+    url_signals: dict[str, Any] = {}
     for url in email_data.get("urls", []):
         if len(url) > limits.max_url_length:
             long_urls += 1

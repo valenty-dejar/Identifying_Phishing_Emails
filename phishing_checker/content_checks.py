@@ -1,6 +1,5 @@
 import re
 import unicodedata
-from typing import List, Tuple
 
 from phishing_checker.config import RISKY_EXTENSIONS, URGENT_KEYWORDS
 
@@ -14,7 +13,7 @@ BIDI_CONTROL_CHARS = set(
 _NTFS_STREAM_RE = re.compile(r"::\$data$", re.IGNORECASE)
 
 
-def find_urgency_keywords(body_text: str) -> List[str]:
+def find_urgency_keywords(body_text: str) -> list[str]:
     lower_text = body_text.lower()
     matches = []
     for keyword in URGENT_KEYWORDS:
@@ -48,13 +47,13 @@ def has_risky_extension(name: str) -> bool:
     return any(lower_name.endswith(ext) for ext in RISKY_EXTENSIONS)
 
 
-def find_risky_attachments(attachments: List[str]) -> List[str]:
+def find_risky_attachments(attachments: list[str]) -> list[str]:
     return [file_name for file_name in attachments if has_risky_extension(file_name)]
 
 
 # Per-attachment findings: (severity, message, visible name).
-def analyze_attachments(attachments: List[str]) -> List[Tuple[str, str, str]]:
-    findings: List[Tuple[str, str, str]] = []
+def analyze_attachments(attachments: list[str]) -> list[tuple[str, str, str]]:
+    findings: list[tuple[str, str, str]] = []
     for name in attachments:
         shown = visible_name(name)
         if any(char in BIDI_CONTROL_CHARS for char in name):

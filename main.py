@@ -4,6 +4,9 @@ import os
 import sys
 from pathlib import Path
 
+if sys.version_info < (3, 12):
+    sys.exit("Python 3.12 or newer is required.")
+
 from phishing_checker.dns_checks import enrich_dns_metadata
 from phishing_checker.limits import DEFAULT_LIMITS, MB, AnalysisLimits, describe_limit, limit_exceeded
 from phishing_checker.parser import parse_email
@@ -56,19 +59,6 @@ def limit_files(files, limits: AnalysisLimits = DEFAULT_LIMITS):
         "max_files", len(files), limits.max_files, f"only the first {limits.max_files} files were analyzed",
     )
     return files[:limits.max_files], [record], [Path(path).name for path in files[limits.max_files:]]
-
-# Python versions that still receive security fixes (the email parser handles untrusted input).
-RECOMMENDED_PYTHON = (3, 12)
-
-def warn_if_outdated_python() -> None:
-    if sys.version_info[:2] < RECOMMENDED_PYTHON:
-        current = ".".join(str(part) for part in sys.version_info[:3])
-        wanted = ".".join(str(part) for part in RECOMMENDED_PYTHON)
-        print(
-            f"Warning: Python {current} is outdated and may not receive security fixes; "
-            f"use Python {wanted} or newer.",
-            file=sys.stderr,
-        )
 
 # Result for a file that was not analyzed (too large, or the analysis raised an error).
 def error_result(path: str, message: str, limits_exceeded=None) -> dict:
@@ -208,7 +198,6 @@ def main(argv=None) -> int:
     limits_group.add_argument("--vt-rpm", type=_positive_int, default=defaults.vt_requests_per_minute,
                               help=f"VirusTotal requests per minute allowed by your API key (default {defaults.vt_requests_per_minute})")
     args = parser.parse_args(argv)
-    warn_if_outdated_python()
     limits = build_limits(args)
 
     try:

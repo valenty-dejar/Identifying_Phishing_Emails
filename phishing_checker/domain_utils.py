@@ -3,7 +3,7 @@ import re
 import warnings
 from email import policy
 from email.utils import parseaddr
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")
@@ -65,7 +65,7 @@ def is_ip(host: str) -> bool:
 # Reserved or private TLDs (.example, .test, .local, .corp) are not in the Public Suffix List,
 # so for them the last label is treated as the suffix: mail.bank.example -> ("bank", "example").
 # IPs and single-label hosts have no organization: ("10.0.0.1", "").
-def _split_organization(host: str) -> Tuple[str, str]:
+def _split_organization(host: str) -> tuple[str, str]:
     ext = _EXTRACT(host)
     if ext.domain and ext.suffix:
         return ext.domain, ext.suffix
@@ -110,13 +110,13 @@ _DISPLAY_DOMAIN_RE = re.compile(r"(?:[a-z0-9-]+\.)+[a-z]{2,}", re.IGNORECASE)
 # "malformed" is True when the parser reported defects. 
 # The parsed addresses are then not trusted and not returned: for 'security@paypal.com <attacker@evil.ru>' 
 # the parser will report a defect and the result will be {"addresses": [], "malformed": True}.
-def analyze_address_header(value: str) -> Dict[str, Any]:
+def analyze_address_header(value: str) -> dict[str, Any]:
     if not value or not str(value).strip():
         return {"addresses": [], "malformed": False}
 
     try:
         header = policy.default.header_factory("From", str(value))
-        addresses: List[Tuple[str, str]] = [
+        addresses: list[tuple[str, str]] = [
             (address.display_name or "", normalize_host(address.domain or ""))
             for address in header.addresses
         ]
@@ -131,7 +131,7 @@ def analyze_address_header(value: str) -> Dict[str, Any]:
 
 # Domains shown in a display name that belong to another organization than the real address:
 # '"security@paypal.com" <attacker@evil.ru>' or 'paypal.com Support <help@evil.ru>' -> ['paypal.com'].
-def display_name_foreign_domains(display_name: str, real_domain: str) -> List[str]:
+def display_name_foreign_domains(display_name: str, real_domain: str) -> list[str]:
     found = []
     for candidate in _DISPLAY_DOMAIN_RE.findall(display_name or ""):
         candidate = normalize_host(candidate)

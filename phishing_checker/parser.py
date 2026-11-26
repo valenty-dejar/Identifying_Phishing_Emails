@@ -3,7 +3,7 @@ from email import policy
 from email.header import decode_header
 from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any
 
 from bs4 import BeautifulSoup
 
@@ -72,7 +72,7 @@ def normalize_url(url: str) -> str:
     return url
 
 # Extract plain-text URLs from the message body.
-def extract_urls(text: str) -> List[str]:
+def extract_urls(text: str) -> list[str]:
     url_pattern = r"https?://[^\s<>()]+|www\.[^\s<>()]+"
     urls = re.findall(url_pattern, text, flags=re.IGNORECASE)
     return [normalize_url(url.rstrip(".,;:)")) for url in urls]
@@ -86,7 +86,7 @@ def extract_html_text(html_content: str) -> str:
     return normalize_text(text)
 
 # Extract anchor hrefs from HTML messages.
-def extract_html_links(html_content: str) -> List[str]:
+def extract_html_links(html_content: str) -> list[str]:
     if not html_content:
         return []
     soup = BeautifulSoup(html_content, "html.parser")
@@ -98,7 +98,7 @@ def extract_html_links(html_content: str) -> List[str]:
     return list(dict.fromkeys(links))
 
 # MIME parts to analyze: at most limits.max_mime_parts, the excess is reported.
-def collect_parts(message: Any, limits: AnalysisLimits, exceeded: List[Dict[str, Any]]) -> List[Any]:
+def collect_parts(message: Any, limits: AnalysisLimits, exceeded: list[dict[str, Any]]) -> list[Any]:
     parts = list(message.walk())
     if len(parts) > limits.max_mime_parts:
         exceeded.append(limit_exceeded(
@@ -109,7 +109,7 @@ def collect_parts(message: Any, limits: AnalysisLimits, exceeded: List[Dict[str,
     return parts
 
 # Decoded text of a part, cut to limits.max_text_part_size bytes of UTF-8 (the excess is reported).
-def _limited_text(part: Any, number: int, limits: AnalysisLimits, exceeded: List[Dict[str, Any]]) -> str:
+def _limited_text(part: Any, number: int, limits: AnalysisLimits, exceeded: list[dict[str, Any]]) -> str:
     text = decode_mime_part(part)
     # A character takes at most 4 bytes in UTF-8, so shorter texts never need encoding.
     if len(text) * 4 <= limits.max_text_part_size:
@@ -128,13 +128,13 @@ def _limited_text(part: Any, number: int, limits: AnalysisLimits, exceeded: List
 def extract_body(
     message: Any,
     limits: AnalysisLimits = DEFAULT_LIMITS,
-    exceeded: Optional[List[Dict[str, Any]]] = None,
-    parts: Optional[List[Any]] = None,
-) -> Tuple[str, List[str]]:
+    exceeded: list[dict[str, Any]] | None = None,
+    parts: list[Any] | None = None,
+) -> tuple[str, list[str]]:
     exceeded = [] if exceeded is None else exceeded
     parts = collect_parts(message, limits, exceeded) if parts is None else parts
-    texts: List[str] = []
-    html_links: List[str] = []
+    texts: list[str] = []
+    html_links: list[str] = []
 
     for number, part in enumerate(parts, 1):
         content_type = part.get_content_type()
@@ -151,8 +151,8 @@ def extract_body(
     return "\n".join(text for text in texts if text), html_links
 
 # Gather attachment names from the analyzed MIME parts.
-def extract_attachments(message: Any, parts: Optional[List[Any]] = None) -> List[str]:
-    attachments: List[str] = []
+def extract_attachments(message: Any, parts: list[Any] | None = None) -> list[str]:
+    attachments: list[str] = []
     for part in message.walk() if parts is None else parts:
         filename = part.get_filename()
         if filename:
@@ -187,7 +187,7 @@ def extract_sender_ip(message: Any) -> str:
 # Parse one raw email (bytes, or str for convenience) into a structured dictionary for scoring.
 # The message is parsed as bytes: parsing a str makes the email package turn every non-ASCII
 # character of an 8bit body into a literal escape ("\u0421..."), so text and links are lost.
-def parse_email(raw_email: Union[str, bytes], limits: AnalysisLimits = DEFAULT_LIMITS) -> Dict[str, Any]:
+def parse_email(raw_email: str | bytes, limits: AnalysisLimits = DEFAULT_LIMITS) -> dict[str, Any]:
     if isinstance(raw_email, str):
         raw_email = raw_email.encode("utf-8", errors="surrogateescape")
     message = BytesParser(policy=policy.default).parsebytes(raw_email)
@@ -209,7 +209,7 @@ def parse_email(raw_email: Union[str, bytes], limits: AnalysisLimits = DEFAULT_L
     if parsed_date is None and date_value:
         parsed_date = date_value.strip()
 
-    exceeded: List[Dict[str, Any]] = []
+    exceeded: list[dict[str, Any]] = []
     parts = collect_parts(message, limits, exceeded)
     body_text, html_links = extract_body(message, limits, exceeded, parts)
     urls = list(dict.fromkeys(extract_urls(body_text) + html_links))

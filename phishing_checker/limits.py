@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any
 
 MB = 1024 * 1024
 
@@ -40,7 +40,7 @@ LIMIT_INFO = {
 CONTENT_LIMITS = {"max_text_part_size", "max_urls", "max_url_length", "max_mime_parts"}
 
 
-def limit_exceeded(limit: str, value: Optional[float], maximum: float, action: str, detail: str = "") -> Dict[str, Any]:
+def limit_exceeded(limit: str, value: float | None, maximum: float, action: str, detail: str = "") -> dict[str, Any]:
     label, unit, hint = LIMIT_INFO[limit]
     return {
         "limit": limit,
@@ -54,7 +54,7 @@ def limit_exceeded(limit: str, value: Optional[float], maximum: float, action: s
     }
 
 
-def format_amount(amount: Optional[float], unit: str) -> str:
+def format_amount(amount: float | None, unit: str) -> str:
     if amount is None:
         return ""
     if unit == "bytes":
@@ -67,7 +67,7 @@ def format_amount(amount: Optional[float], unit: str) -> str:
 
 
 # "Links: 15000 found, limit 1000 - only the first 1000 were checked (raise with --max-urls)"
-def describe_limit(record: Dict[str, Any]) -> str:
+def describe_limit(record: dict[str, Any]) -> str:
     unit = record.get("unit", "count")
     label = record.get("label", record.get("limit", "Limit"))
     if record.get("detail"):
