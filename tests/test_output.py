@@ -162,8 +162,12 @@ def test_pdf_shows_characters_missing_from_the_font_as_escapes():
     assert doc.safe("Срочно bönk 中文") == "Срочно bönk \\u4e2d\\u6587"
 
 
-def test_pdf_keeps_line_breaks_between_listed_values():
-    assert _Document().safe("hxxps://a[.]example/\nhxxps://b[.]example/") == "hxxps://a[.]example/\nhxxps://b[.]example/"
+def test_pdf_renders_a_message_with_hundreds_of_links():
+    # Each listed artifact is its own table row: one cell with every link would be taller than a page.
+    html = "".join(f'<a href="https://site{i}.example/p">link {i}</a><br>' for i in range(300))
+    raw = f"From: a@shop.example\nSubject: t\nContent-Type: text/html\n\n{html}\n"
+
+    assert render_pdf_report(analyze_email(parse_email(raw))).startswith(b"%PDF-")
 
 
 def test_pdf_header_carries_the_generation_time():

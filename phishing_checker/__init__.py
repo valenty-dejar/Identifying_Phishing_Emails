@@ -1,7 +1,7 @@
 # Phishing email checker package.
 import sys
 
-# Checked before the submodules are imported: their syntax needs Python 3.11+.
+# Checked before the submodules are imported: they need Python 3.11+ to work correctly.
 if sys.version_info < (3, 11):
     sys.exit("Python 3.11 or newer is required.")
 

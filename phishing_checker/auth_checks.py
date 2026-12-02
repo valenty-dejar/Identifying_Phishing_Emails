@@ -3,13 +3,13 @@ from typing import Any
 
 AUTH_METHODS = ("spf", "dkim", "dmarc")
 
-# Non-standard result names some servers write, mapped to their RFC 8601 name.
+# Non-standard result names some servers write, mapped to their standard name.
 # Unknown results are kept as-is; the analysis treats them as soft indicators.
 _RESULT_ALIASES = {"hardfail": "fail"}
 
 _RESINFO_RE = re.compile(r"^\s*(spf|dkim|dmarc)\s*=\s*([a-z]+)", re.IGNORECASE)
 
-# Remove RFC 5322 comments, nested ones included: "a (b (c) d) e" -> "a   e".
+# Remove comments in parentheses from a header value, nested ones included: "a (b (c) d) e" -> "a   e".
 # One pass with a depth counter. Quoted strings and backslash escapes are respected; an unclosed comment runs to the end of the value.
 def _strip_comments(value: str) -> str:
     output = []
@@ -52,7 +52,7 @@ def _normalize_result(result: str) -> str:
     return _RESULT_ALIASES.get(result, result)
 
 
-# Parse one Authentication-Results header value (RFC 8601)
+# Parse one Authentication-Results header value.
 def parse_authentication_results(value: str) -> dict[str, str]:
     if not value:
         return {}
@@ -60,8 +60,9 @@ def parse_authentication_results(value: str) -> dict[str, str]:
     parts = _strip_comments(str(value)).split(";")
     found: dict[str, list[str]] = {}
 
-    # The first part is the authserv-id of the server that added the header.
-    for resinfo in parts[1:]:
+    # Usually the first part is the server name, but Microsoft 365 starts right with "spf=...", so every part is checked. 
+    # A server name has no "=" and is never read as a result.
+    for resinfo in parts:
         match = _RESINFO_RE.match(resinfo)
         if match:
             method = match.group(1).lower()
@@ -82,9 +83,9 @@ def parse_received_spf(value: str) -> str | None:
     return _normalize_result(match.group(1)) if match else None
 
 
-# Read the SPF/DKIM/DMARC verdicts that the receiving mail server recorded for this message.
-# Only the topmost header is trusted: it was added by the last hop.
-# Headers further down could have been written by the sender and forged.
+# Read SPF/DKIM/DMARC results from the topmost Authentication-Results header (SPF from Received-SPF if missing).
+# Lower headers are ignored, as the sender could have forged them. The topmost one is genuine only if
+# the receiving server adds its own; otherwise it can be forged too.
 def parse_auth_results(message: Any) -> dict[str, str]:
     results = {method: "missing" for method in AUTH_METHODS}
 

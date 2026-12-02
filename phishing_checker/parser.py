@@ -1,3 +1,4 @@
+import ipaddress
 import re
 from email import policy
 from email.parser import BytesParser
@@ -11,9 +12,8 @@ from phishing_checker.auth_checks import parse_auth_results
 from phishing_checker.domain_utils import normalize_ip
 from phishing_checker.limits import DEFAULT_LIMITS, AnalysisLimits, limit_exceeded
 
-# Decode one MIME part: the declared charset first, then UTF-8. When neither fits (the charset is
-# missing or wrong), the encoding is detected from the bytes, so a Russian, Hebrew or Arabic text in
-# windows-1251, windows-1255 or windows-1256 without a declared charset is still read correctly.
+# Decode one MIME part: the declared charset first, then UTF-8. 
+# When neither fits (the charset is missing or wrong), the encoding is detected from the bytes.
 def decode_mime_part(part: Any) -> str:
     payload = part.get_payload(decode=True)
 
@@ -104,13 +104,20 @@ def analyze_html(html_content: str) -> dict[str, Any]:
     result["password_field"] = soup.find("input", attrs={"type": _PASSWORD_TYPE_RE}) is not None
     result["links"] = list(dict.fromkeys(links))
     result["text"] = normalize_text(soup.get_text(separator="\n", strip=True))
-
-    # Last step, because it removes the links from the parsed tree.
-    for tag in soup.find_all("a"):
-        if _attribute(tag, "href"):
-            tag.decompose()
-    result["text_urls"] = extract_urls(soup.get_text(separator="\n", strip=True))
+    result["text_urls"] = extract_urls(_text_outside_links(soup))
     return result
+
+
+# The page text without the text inside <a href> links.
+def _text_outside_links(soup: Any) -> str:
+    lines = []
+    for string in soup.strings:
+        if any(parent.name == "a" and _attribute(parent, "href") for parent in string.parents):
+            continue
+        line = string.strip()
+        if line:
+            lines.append(line)
+    return "\n".join(lines)
 
 # MIME parts to analyze: at most limits.max_mime_parts, the excess is reported.
 def collect_parts(message: Any, limits: AnalysisLimits, exceeded: list[dict[str, Any]]) -> list[Any]:
@@ -139,9 +146,8 @@ def _limited_text(part: Any, number: int, limits: AnalysisLimits, exceeded: list
     ))
     return encoded[:limits.max_text_part_size].decode("utf-8", errors="ignore")
 
-# Gather readable text from the text/plain and text/html parts, plus the details merged over
-# all parts: URLs written as text ("text_urls"), and the HTML links, link texts, forms and
-# password fields.
+# Gather readable text from the text/plain and text/html parts, plus the details merged over all parts: 
+# URLs written as text ("text_urls"), and the HTML links, link texts, forms and password fields.
 def extract_body(
     parts: list[Any],
     limits: AnalysisLimits,
@@ -184,37 +190,48 @@ _BRACKETED_IP_RE = re.compile(r"\[(?:IPv6:)?([0-9A-Fa-f:.]+)\]")
 _CLIENT_IP_RE = re.compile(r"client-ip=([0-9A-Fa-f:.]+)", re.IGNORECASE)
 
 
-# IP of the server that handed the message to the recipient's mail server.
-# Taken from the topmost Received header only ("from host (rdns [203.0.113.5]) by mx..."):
-# it was written by the recipient's own server, lower Received headers can be forged.
-# Falls back to client-ip= of the topmost Received-SPF header.
+# Private, loopback and link-local addresses: a server with one of them is inside the recipient's network.
+_INTERNAL_NETWORKS = tuple(ipaddress.ip_network(network) for network in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+    "fc00::/7", "fe80::/10", "::1/128",
+))
+
+
+def _is_internal(ip: str) -> bool:
+    address = ipaddress.ip_address(ip)
+    return any(address in network for network in _INTERNAL_NETWORKS)
+
+
+# IP of the sending server: the first public IP in the Received headers, read top down past internal hops.
+# Stops at a header without an IP in [brackets], as lower ones may be forged; then uses client-ip= from Received-SPF.
 def extract_sender_ip(message: Any) -> str:
-    received = message.get_all("Received") or []
-    if received:
-        from_clause = re.split(r"\sby\s", str(received[0]), maxsplit=1)[0]
-        for candidate in _BRACKETED_IP_RE.findall(from_clause):
-            ip = normalize_ip(candidate)
-            if ip:
-                return ip
+    internal_ip = ""
+    for header in message.get_all("Received") or []:
+        text = str(header).strip()
+        if not re.match(r"from\s", text, re.IGNORECASE):
+            continue  # handed over inside one server ("by mx.example.com with SMTP id ...")
+        from_clause = re.split(r"\sby\s", text, maxsplit=1)[0]
+        ips = [ip for ip in (normalize_ip(candidate) for candidate in _BRACKETED_IP_RE.findall(from_clause)) if ip]
+        if not ips:
+            break
+        if not _is_internal(ips[0]):
+            return ips[0]
+        internal_ip = ips[0]
 
     received_spf = message.get_all("Received-SPF") or []
     if received_spf:
         match = _CLIENT_IP_RE.search(str(received_spf[0]))
-        if match:
+        if match and normalize_ip(match.group(1)):
             return normalize_ip(match.group(1))
-    return ""
+    return internal_ip
 
 
-# Parse one raw email (bytes, or str for convenience) into a structured dictionary for analysis.
-# The message is parsed as bytes: parsing a str makes the email package turn every non-ASCII
-# character of an 8bit body into a literal escape ("\u0421..."), so text and links are lost.
+# Parse one email and collect what the analysis needs: From, Reply-To, subject, date, sending server IP,
+# SPF/DKIM/DMARC results, body text, links, HTML forms and password fields, attachment names, and exceeded limits.
 def parse_email(raw_email: str | bytes, limits: AnalysisLimits = DEFAULT_LIMITS) -> dict[str, Any]:
     if isinstance(raw_email, str):
         raw_email = raw_email.encode("utf-8", errors="surrogateescape")
     message = BytesParser(policy=policy.default).parsebytes(raw_email)
-
-    # policy.default already decodes RFC 2047 encoded words in headers; decoding them again
-    # would turn a literal "=?utf-8?b?...?=" into text the mail client never shows.
     from_headers = message.get_all("From") or []
     from_value = str(from_headers[0]) if from_headers else ""
     reply_to = str(message.get("Reply-To", ""))

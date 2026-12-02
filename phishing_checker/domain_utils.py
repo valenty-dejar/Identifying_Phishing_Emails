@@ -4,16 +4,22 @@ import unicodedata
 import warnings
 from email import policy
 from email.utils import parseaddr
+from pathlib import Path
 from typing import Any
+
+from phishing_checker.config import PUBLIC_SUFFIX_LIST
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")
     import tldextract
 
-# Offline extractor: uses the Public Suffix List snapshot bundled with tldextract, never downloads anything and never writes a cache to disk.
+# Reads the suffix list from data/public_suffix_list.dat (downloaded from publicsuffix.org). 
+# If the file cannot be read, an error is raised.
+# Private suffixes like github.io count as zones, so user1.github.io and user2.github.io are different domains.
 _EXTRACT = tldextract.TLDExtract(
-    suffix_list_urls=(),
+    suffix_list_urls=(Path(str(PUBLIC_SUFFIX_LIST)).as_uri(),),
     cache_dir=None,
+    fallback_to_snapshot=False,
     include_psl_private_domains=True,
 )
 
@@ -39,8 +45,7 @@ def to_ascii_host(host: str) -> str:
 
 
 # Readable form of a punycode host: xn--pple-43d.com -> аpple.com (Cyrillic "а").
-# A label that cannot be decoded, or decodes to plain ASCII (invalid in IDNA: "xn--paypal-"
-# must not be shown as "paypal"), is kept as is.
+# A label that cannot be decoded, or decodes to plain ASCII (invalid in IDNA: "xn--paypal-" must not be shown as "paypal"), is kept as is.
 def to_unicode_host(host: str) -> str:
     labels = []
     for label in normalize_host(host).split("."):
@@ -55,7 +60,7 @@ def to_unicode_host(host: str) -> str:
     return ".".join(labels)
 
 
-# Scripts whose letters look alike: one label mixing them is a homograph ("pаypal" with a Cyrillic "а").
+# Scripts whose letters look alike ("pаypal" with a Cyrillic "а").
 _CONFUSABLE_SCRIPTS = {"LATIN", "CYRILLIC", "GREEK"}
 
 

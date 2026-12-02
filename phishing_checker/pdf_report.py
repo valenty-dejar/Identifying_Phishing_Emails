@@ -9,7 +9,6 @@ from phishing_checker.analysis import INDICATOR_LEVELS
 from phishing_checker.report import batch_view, message_view
 
 # DejaVu Sans 2.37 (https://github.com/dejavu-fonts/dejavu-fonts), license in fonts/DejaVu-LICENSE.txt.
-# A Unicode font is needed for Cyrillic, accented and other non-Latin characters from emails.
 FONT_DIR = files("phishing_checker") / "fonts"
 FONT = "DejaVu"
 
@@ -24,10 +23,7 @@ WIDTH = 210 - 2 * MARGIN  # A4 width minus margins, mm
 LABEL = 44  # label column of field/value tables, mm
 
 
-# fpdf2 orders the pieces of a line by direction only: a number inside Hebrew or Arabic text
-# ("תוך 24 שעות") splits the right-to-left run in two and lands on the wrong side. Under the Unicode
-# bidirectional algorithm a number that follows right-to-left text belongs to that run, so a piece
-# without left-to-right letters right after a right-to-left piece is kept in the same run here.
+# Keeps numbers in their place inside Hebrew and Arabic text.
 def _install_bidi_number_fix() -> None:
     from fpdf import line_break
     from fpdf.enums import TextDirection
@@ -102,24 +98,17 @@ class _Document:
             with as_file(FONT_DIR / name) as path:
                 self.pdf.add_font(FONT, style, str(path))
         self.supported = set(self.pdf.fonts[FONT.lower()].cmap) & set(self.pdf.fonts[f"{FONT.lower()}B"].cmap)
-        # Text shaping (HarfBuzz) joins Arabic letters and lays out Hebrew and Arabic right to left
-        # inside the lines. Lines themselves stay left to right, as the report is in English, even
-        # when a value starts with Hebrew or Arabic (a display name, a subject).
         _install_bidi_number_fix()
         self.pdf.set_text_shaping(True, direction="ltr")
         self.pdf.add_page()
 
-    # Text as it is drawn:
-    # - characters the font cannot draw (for example Chinese) would silently disappear from the page;
-    #   they are shown as escapes instead, the way the text report shows invisible characters;
-    # - where Hebrew and Arabic text meet with no Latin letter between them, a left-to-right mark
-    #   (U+200E) separates them, so each is shaped with its own script and Arabic letters stay joined.
-    #   Values reach this point sanitized, so this mark is the only invisible character in them.
+    # Prepare text for drawing: characters missing from the font (for example Chinese) become escapes
+    # instead of disappearing, and a U+200E mark is put between adjacent Hebrew and Arabic text so Arabic letters stay joined.
     def safe(self, value: str) -> str:
         pieces = []
         last_rtl = None  # "R" (Hebrew) or "AL" (Arabic) since the last left-to-right letter
         for char in value:
-            if ord(char) not in self.supported and char not in " \n":  # line breaks come from the layout
+            if ord(char) not in self.supported:
                 pieces.append(f"\\u{ord(char):04x}" if ord(char) <= 0xFFFF else f"\\U{ord(char):08x}")
                 continue
             kind = unicodedata.bidirectional(char)
@@ -173,7 +162,7 @@ class _Document:
         self.text(value.upper(), size=SMALL, bold=True, color=MUTED)
         self.space(0.8)
 
-    # A table; with headings=True the first row is the header. Values must already be sanitized.
+    # with headings=True the first row is the header
     def table(self, rows: list[list[str]], col_widths: tuple, bold_first_column: bool = False, headings: bool = True) -> None:
         from fpdf.enums import TableBordersLayout
         from fpdf.fonts import FontFace
@@ -206,13 +195,20 @@ class _Document:
         return bytes(self.pdf.output())
 
 
+# One table row per value, the label only on the first one, so a long list can continue on the next page.
+def _list_rows(label: str, values: list) -> list[list[str]]:
+    if not values:
+        return [[label, "none"]]
+    return [[label, values[0]]] + [["", value] for value in values[1:]]
+
+
 def _message(doc: _Document, view: dict) -> None:
     doc.heading(view["file"])
     rows = [["Received at", view["received_at"]], ["Result", view["status_text"]]]
     if view["error"]:
         rows.append(["Error", view["error"]])
     if view["limits"]:
-        rows.append(["Limits exceeded", "\n".join(view["limits"])])
+        rows += _list_rows("Limits exceeded", view["limits"])
     doc.table(rows, col_widths=(LABEL, WIDTH - LABEL), bold_first_column=True, headings=False)
     if view["status"] == "error":
         # Nothing was analyzed: an empty indicator list must not read as "clean".
@@ -235,7 +231,7 @@ def _message(doc: _Document, view: dict) -> None:
             if isinstance(value, str):
                 rows.append([label, value])
             else:
-                rows.append([f"{label} ({len(value)})" if value else label, "\n".join(value) if value else "none"])
+                rows += _list_rows(f"{label} ({len(value)})" if value else label, value)
         doc.table(rows, col_widths=(LABEL, WIDTH - LABEL), bold_first_column=True, headings=False)
     doc.space(3)
 

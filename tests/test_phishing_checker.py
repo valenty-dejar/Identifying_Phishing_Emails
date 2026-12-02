@@ -157,6 +157,30 @@ def test_parse_authentication_results_header():
     assert parse_authentication_results(value) == {"spf": "fail", "dkim": "none", "dmarc": "fail"}
 
 
+def test_parse_authentication_results_without_authserv_id():
+    # Microsoft 365 writes the header without an authserv-id.
+    value = (
+        "spf=fail (sender IP is 203.0.113.9) smtp.mailfrom=bank.com; dkim=none (message not signed) "
+        "header.d=none;dmarc=fail action=quarantine header.from=bank.com;compauth=fail reason=000"
+    )
+
+    assert parse_authentication_results(value) == {"spf": "fail", "dkim": "none", "dmarc": "fail"}
+
+
+def test_nested_links_are_analyzed():
+    raw = (
+        "From: a@shop.example\nSubject: t\nContent-Type: text/html\n\n"
+        '<a href="https://evil.example/login"><a href="https://bank.example">Your bank</a></a> Go to https://evil2.example\n'
+    )
+    parsed = parse_email(raw)
+
+    assert set(parsed["urls"]) == {"https://evil.example/login", "https://bank.example", "https://evil2.example"}
+
+
+def test_authserv_id_is_not_read_as_a_result():
+    assert parse_authentication_results("spf.example.com; dkim=pass") == {"dkim": "pass"}
+
+
 def test_parse_authentication_results_any_valid_dkim_signature_passes():
     value = "mx.example.com; dkim=fail header.d=evil.example; dkim=pass header.d=bank.example"
 

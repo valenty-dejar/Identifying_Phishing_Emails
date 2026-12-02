@@ -50,8 +50,8 @@ def _auth_message(method: str, result: str) -> str:
     return f"{label} result: {result}"
 
 
-# Everything the analyst may want to look up, whether or not it raised an indicator.
-# Values stay raw; report.py sanitizes and defangs them.
+# Collect the artifacts from the message.
+# Values are kept as in the email; report.py defangs them for output.
 def collect_artifacts(email_data: dict[str, Any]) -> dict[str, Any]:
     urls = list(email_data.get("urls", []))
     hosts, ips = [], []
@@ -81,9 +81,9 @@ def collect_artifacts(email_data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# Main analysis function: collect indicators by severity, plus the message artifacts.
-# There is no verdict: the status is "clean" only when no indicator of any level was found,
-# otherwise "indicators".
+# Check the message for phishing indicators: SPF/DKIM/DMARC results, From and Reply-To headers,
+# links, HTML forms and password fields, urgency phrases, attachments, and content skipped by a limit.
+# The status is "clean" only when no indicator was found, otherwise "indicators".
 def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_LIMITS) -> dict[str, Any]:
     signals: list[dict[str, str]] = []
     signal_summary = {level: [] for level in INDICATOR_LEVELS}
@@ -142,7 +142,7 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
     if check_reply_to_mismatch(from_value, reply_to_value):
         add_signal("hard", "From and Reply-To domains do not match")
 
-    # URL checks: local heuristics for every link (over-long URLs are not parsed).
+    # URL checks. Over-long URLs are not parsed.
     sender_domain = extract_domain(from_value)
     long_urls = 0
     for url in email_data.get("urls", []):
@@ -190,8 +190,7 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
     for level, message, shown_name in analyze_attachments(attachments):
         add_signal(level, message, shown_name)
 
-    # Content that was not analyzed because of a limit can hide anything: such a message
-    # is never reported as clean.
+    # Content that was not analyzed because of a limit can hide anything: such a message is never reported as clean.
     for record in exceeded:
         if record["limit"] in CONTENT_LIMITS and record["limit"] != "max_url_length":
             add_signal("medium", f"Analysis incomplete: {record['label']} limit exceeded")
@@ -201,7 +200,6 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
     return {
         "status": "indicators" if found else "clean",
         "signal_summary": signal_summary,
-        # Raw indicators (not defanged, not sanitized); render them through report.py.
         "signals": signals,
         "artifacts": collect_artifacts(email_data),
         "limits_exceeded": exceeded,

@@ -9,7 +9,11 @@ A command-line tool for triaging suspicious `.eml` files. It checks each message
 3. **Check.** The checks run on the headers, links, HTML and attachments.
 4. **Report.** Each finding becomes an indicator: `hard`, `medium` or `soft`. A message is `clean` only when no indicator of any level is found.
 
-Domains are compared by organization (`mail.bank.com` and `bank.com` are the same) using the Public Suffix List bundled with `tldextract`.
+Domains are compared by organization (`mail.bank.com` and `bank.com` are the same) using the Public Suffix List in `phishing_checker/data/public_suffix_list.dat`. The version of the list is on the `// VERSION:` line at the top of the file. To update it, download the file again from the official site:
+
+```
+curl -o phishing_checker/data/public_suffix_list.dat https://publicsuffix.org/list/public_suffix_list.dat
+```
 
 ## Checks
 

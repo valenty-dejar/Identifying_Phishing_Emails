@@ -268,6 +268,32 @@ hello
     assert message["sender_ip"] == "198.51.100.7"
 
 
+def test_sender_ip_skips_internal_hops():
+    from email import message_from_string
+
+    message = message_from_string(
+        "Received: by mx.corp.example with SMTP id 12345\n"
+        "Received: from filter.corp.example ([10.0.0.5]) by mbox.corp.example\n"
+        "Received: from mail.attacker.example ([198.51.100.7]) by filter.corp.example\n"
+        "Received: from forged.example ([8.8.8.8]) by relay.example\n\nx"
+    )
+
+    assert extract_sender_ip(message) == "198.51.100.7"
+
+
+def test_sender_ip_search_stops_at_a_hop_without_a_bracketed_ip():
+    # Headers below an unread hop could be forged: Received-SPF is used instead.
+    from email import message_from_string
+
+    message = message_from_string(
+        "Received: from mail.attacker.example (198.51.100.7) by mx.protection.outlook.com\n"
+        "Received: from forged.example ([8.8.8.8]) by relay.example\n"
+        "Received-SPF: Fail (protection.outlook.com) client-ip=198.51.100.7;\n\nx"
+    )
+
+    assert extract_sender_ip(message) == "198.51.100.7"
+
+
 def test_sender_ip_supports_ipv6_and_received_spf_fallback():
     from email import message_from_string
 

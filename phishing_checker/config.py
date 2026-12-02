@@ -1,6 +1,5 @@
 from importlib.resources import files
 
-# Rule files ship inside the package, so they are found however the project is run or installed.
 DATA_DIR = files("phishing_checker") / "data"
 
 # One rule per line; blank lines and "#" comments are skipped.
@@ -40,10 +39,15 @@ RISKY_EXTENSIONS = _load_extensions("risky_extensions.txt")
 # Medium signal: containers and web pages that are common in phishing but also in normal mail.
 SUSPICIOUS_EXTENSIONS = _load_extensions("suspicious_extensions.txt") - RISKY_EXTENSIONS
 SHORT_URL_HOSTS = set(_load_rule_list("short_url_hosts.txt"))
+# Public Suffix List from https://publicsuffix.org/list/public_suffix_list.dat, used to find organizational domains.
+PUBLIC_SUFFIX_LIST = DATA_DIR / "public_suffix_list.dat"
+if not PUBLIC_SUFFIX_LIST.is_file():
+    raise RuntimeError(f"Public Suffix List is missing: {PUBLIC_SUFFIX_LIST}")
 
 __all__ = [
     "URGENCY_KEYWORDS",
     "RISKY_EXTENSIONS",
     "SUSPICIOUS_EXTENSIONS",
     "SHORT_URL_HOSTS",
+    "PUBLIC_SUFFIX_LIST",
 ]
