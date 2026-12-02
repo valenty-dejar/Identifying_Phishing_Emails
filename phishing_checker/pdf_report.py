@@ -162,11 +162,15 @@ class _Document:
         self.text(value.upper(), size=SMALL, bold=True, color=MUTED)
         self.space(0.8)
 
-    # With headings=True the first row is the header. Text in muted_column is gray and bold.
-    def table(self, rows: list[list[str]], col_widths: tuple, muted_column: int | None = None, headings: bool = True) -> None:
+    # With headings=True the first row is the header. Text in muted_column is gray, and bold when muted_bold is True.
+    def table(
+        self, rows: list[list[str]], col_widths: tuple, muted_column: int | None = None, muted_bold: bool = True,
+        headings: bool = True,
+    ) -> None:
         from fpdf.enums import TableBordersLayout
         from fpdf.fonts import FontFace
 
+        muted = FontFace(emphasis="B" if muted_bold else "", color=MUTED)
         pdf = self.pdf
         pdf.set_font(FONT, "", BODY)
         pdf.set_text_color(*TEXT)
@@ -187,7 +191,7 @@ class _Document:
                 row = table.row()
                 for column, value in enumerate(values):
                     is_heading = headings and index == 0
-                    style = FontFace(emphasis="B", color=MUTED) if column == muted_column and not is_heading else None
+                    style = muted if column == muted_column and not is_heading else None
                     row.cell(self.safe(value), style=style)
         self.space(1)
 
@@ -222,7 +226,7 @@ def _message(doc: _Document, view: dict) -> None:
         rows = [["Indicator", "Level"]]
         for level in INDICATOR_LEVELS:
             rows += [[item, level.upper()] for item in view["indicators"][level]]
-        doc.table(rows, col_widths=(WIDTH - 18, 18), muted_column=1)
+        doc.table(rows, col_widths=(WIDTH - 18, 18), muted_column=1, muted_bold=False)
 
     if view["artifacts"]:
         doc.label("Artifacts")
