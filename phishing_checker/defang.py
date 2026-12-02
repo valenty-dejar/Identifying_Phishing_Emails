@@ -13,6 +13,8 @@ _SCHEME_REPLACEMENTS = {
 }
 
 _SCHEME_RE = re.compile(r"^([a-z][a-z0-9+.-]*):", re.IGNORECASE)
+# An address inside the path or query of a URL: "https://www.google.com/url?q=https://evil.ru/".
+_EMBEDDED_URL_RE = re.compile(r"(?:https?|ftp)://[^\s&#]+", re.IGNORECASE)
 
 
 def defang_domain(domain: str) -> str:
@@ -38,7 +40,8 @@ def defang_url(url: str) -> str:
                 authority_end = min(authority_end, position)
         authority = rest[2:authority_end].replace(".", "[.]")
         new_scheme = _SCHEME_REPLACEMENTS.get(scheme.lower(), scheme)
-        return f"{new_scheme}://{authority}{rest[authority_end:]}"
+        tail = _EMBEDDED_URL_RE.sub(lambda match: defang_url(match.group(0)), rest[authority_end:])
+        return f"{new_scheme}://{authority}{tail}"
 
     return f"{scheme}[:]{rest}"
 

@@ -1,0 +1,30 @@
+# Requests for money, data or a phone call in English: business email compromise, gift card scams,
+# callback phishing. Format: see ../urgency/en.txt. Add a <language-code>.txt file to check another language.
+wire transfer
+bank transfer
+change of bank details
+new bank details
+updated bank details
+banking details have changed
+gift card*
+itunes card*
+google play card*
+are you available
+are you at your desk
+quick favor
+keep this confidential
+confidential request
+call this number
+call us at
+call our support
+to cancel call
+call to cancel
+your subscription has been renewed
+auto-renewal
+outstanding payment
+remittance
+confirm your password
+enter your password
+verify your identity
+card details
+send me your phone number

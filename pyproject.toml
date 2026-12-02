@@ -25,7 +25,7 @@ build-backend = "setuptools.build_meta"
 packages = ["phishing_checker"]
 
 [tool.setuptools.package-data]
-phishing_checker = ["data/*.txt", "data/*.dat","data/urgency/*.txt", "fonts/*.ttf", "fonts/*.txt"]
+phishing_checker = ["data/*.txt", "data/*.dat","data/urgency/*.txt", "data/requests/*.txt","fonts/*.ttf", "fonts/*.txt"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.3.0"]

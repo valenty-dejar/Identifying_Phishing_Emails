@@ -62,3 +62,110 @@ def analyze_attachments(attachments: list[str]) -> list[tuple[str, str, str]]:
         elif normalize_attachment_name(name) != name:
             findings.append(("medium", "Attachment name contains hidden or trailing characters", shown))
     return findings
+
+
+# File signatures: (offset, first bytes, file type). A file type is named by its usual extension.
+_SIGNATURES = (
+    (0, b"MZ", "exe"),
+    (0, b"\x7fELF", "elf"),
+    (0, b"PK\x03\x04", "zip"),
+    (0, b"PK\x05\x06", "zip"),
+    (0, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", "doc"),
+    (0, b"%PDF-", "pdf"),
+    (0, b"Rar!\x1a\x07", "rar"),
+    (0, b"7z\xbc\xaf\x27\x1c", "7z"),
+    (0, b"\x1f\x8b", "gz"),
+    (0, b"MSCF", "cab"),
+    (0, b"{\\rtf", "rtf"),
+    (0, b"\x89PNG\r\n\x1a\n", "png"),
+    (0, b"\xff\xd8\xff", "jpg"),
+    (0, b"GIF87a", "gif"),
+    (0, b"GIF89a", "gif"),
+    (0, b"L\x00\x00\x00\x01\x14\x02\x00", "lnk"),
+    (0x8001, b"CD001", "iso"),
+)
+
+# Extensions whose files have the same inside: a .docx or .jar is a ZIP archive, a .xls or .msi is built like a .doc.
+SAME_CONTENT_EXTENSIONS = {
+    "exe": {"exe", "dll", "scr", "cpl", "sys", "ocx", "drv", "efi", "com", "pif", "mui", "ax"},
+    "elf": {"elf", "so", "bin", "run", "o"},
+    "zip": {
+        "zip", "docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "xltm", "xlam", "pptx", "pptm", "potx",
+        "potm", "ppsx", "ppsm", "ppam", "sldx", "sldm", "vsdx", "jar", "apk", "aab", "ipa", "odt", "ods", "odp",
+        "epub", "xpi", "appx", "msix", "nupkg", "whl", "kmz", "3mf", "war", "ear",
+    },
+    "doc": {"doc", "dot", "xls", "xlt", "xla", "ppt", "pps", "pot", "msi", "msp", "msg", "vsd", "pub", "mpp"},
+    "pdf": {"pdf", "ai"},
+    "rar": {"rar"},
+    "7z": {"7z"},
+    "gz": {"gz", "tgz", "gzip", "svgz"},
+    "cab": {"cab", "msu"},
+    "rtf": {"rtf", "doc"},
+    "png": {"png"},
+    "jpg": {"jpg", "jpeg", "jpe", "jfif"},
+    "gif": {"gif"},
+    "lnk": {"lnk"},
+    "iso": {"iso", "img"},
+    "html": {"html", "htm", "shtml", "xhtml", "mht", "mhtml", "hta"},
+    "svg": {"svg"},
+}
+
+# How a file type is named in the report.
+CONTENT_LABELS = {
+    "exe": "a Windows program (.exe)",
+    "elf": "a Linux program",
+    "zip": "a ZIP archive (.zip, .docx, .xlsx...)",
+    "doc": "an Office 97-2003 or installer file (.doc, .xls, .msi...)",
+    "pdf": "a PDF document",
+    "rar": "a RAR archive",
+    "7z": "a 7-Zip archive",
+    "gz": "a GZIP archive",
+    "cab": "a CAB archive",
+    "rtf": "an RTF document",
+    "png": "a PNG image",
+    "jpg": "a JPEG image",
+    "gif": "a GIF image",
+    "lnk": "a Windows shortcut (.lnk)",
+    "iso": "a disk image (.iso)",
+    "html": "an HTML page",
+    "svg": "an SVG image",
+}
+
+PROGRAM_TYPES = {"exe", "elf"}
+
+
+# "MZ" alone could start a text file: a Windows program also has "PE\0\0" where the 4 bytes at offset 0x3C point.
+def _has_pe_header(data: bytes) -> bool:
+    if len(data) < 0x40:
+        return False
+    offset = int.from_bytes(data[0x3C:0x40], "little")
+    return data[offset:offset + 4] == b"PE\x00\x00"
+
+
+# File type of an attachment from its first bytes: "exe", "zip", "pdf"... or "" when not recognized.
+def content_type_of(data: bytes) -> str:
+    for offset, magic, file_type in _SIGNATURES:
+        if data[offset:offset + len(magic)] == magic:
+            if file_type == "exe" and not _has_pe_header(data):
+                continue
+            return file_type
+    start = data[:1024].decode("latin-1").lstrip("﻿\xef\xbb\xbf \t\r\n").lower()
+    if start.startswith(("<!doctype html", "<html")):
+        return "html"
+    if start.startswith("<svg") or (start.startswith("<?xml") and "<svg" in start):
+        return "svg"
+    return ""
+
+
+# Attachment whose extension does not match its content: (severity, message, visible name) or None.
+# A program under another extension is "hard", any other mismatch "medium".
+def content_mismatch(name: str, file_type: str) -> tuple[str, str, str] | None:
+    if not file_type:
+        return None
+    clean_name = normalize_attachment_name(name).lower()
+    extension = clean_name.rpartition(".")[2] if "." in clean_name else ""
+    if extension in SAME_CONTENT_EXTENSIONS[file_type]:
+        return None
+    named = f"named as .{extension}" if extension else "without an extension"
+    level = "hard" if file_type in PROGRAM_TYPES else "medium"
+    return level, f"Attachment {named} contains {CONTENT_LABELS[file_type]}", visible_name(name)

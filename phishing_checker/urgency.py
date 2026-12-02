@@ -1,4 +1,4 @@
-# Urgency and pressure phrases in several languages (phishing_checker/data/urgency/<language>.txt).
+# Urgency phrases (data/urgency/<language>.txt) and request phrases (data/requests/<language>.txt) in several languages.
 #
 # Text and phrases are compared word by word after the same normalization:
 # - invisible format characters are removed, so "сро\u200bчно" still matches "срочно";
@@ -10,7 +10,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from phishing_checker.config import URGENCY_KEYWORDS
+from phishing_checker.config import REQUEST_PHRASES, URGENCY_KEYWORDS
 
 _FORMAT_CHARS_RE = re.compile("[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff]")
 # Letters, digits, combining marks and apostrophes inside words (Ukrainian "пам'ять").
@@ -72,6 +72,7 @@ def _build_index(keywords: dict[str, list[str]]) -> dict[str, dict[str, list[Phr
 
 
 _INDEX = _build_index(URGENCY_KEYWORDS)
+_REQUEST_INDEX = _build_index(REQUEST_PHRASES)
 _NORMALIZED_PROCLITICS = {language: tuple(normalize_word(p) for p in prefixes) for language, prefixes in _PROCLITICS.items()}
 _PROCLITIC_FIRST_LETTERS = {language: {p[:1] for p in prefixes} for language, prefixes in _NORMALIZED_PROCLITICS.items()}
 
@@ -128,3 +129,8 @@ def find_urgency_phrases(text: str, index: dict[str, dict[str, list[Phrase]]] | 
                 if shown not in found.setdefault(language, []):
                     found[language].append(shown)
     return found
+
+
+# Requests for money, data or a phone call (data/requests/<language>.txt), found the same way as urgency phrases.
+def find_request_phrases(text: str) -> dict[str, list[str]]:
+    return find_urgency_phrases(text, _REQUEST_INDEX)

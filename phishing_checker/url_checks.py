@@ -1,6 +1,6 @@
 import re
 from difflib import SequenceMatcher
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qsl, unquote, urlparse
 
 from phishing_checker.config import SHORT_URL_HOSTS
 from phishing_checker.defang import defang_domain
@@ -26,7 +26,7 @@ WEB_SCHEMES = {"http", "https"}
 # Brand names shorter than this ("ab", "abc") match too many unrelated domains.
 MIN_BRAND_LABEL_LENGTH = 4
 
-# (severity, message, indicator). The indicator is the raw URL; reports show it defanged.
+# (severity, message, indicator). The indicator is the raw URL, reports show it defanged.
 UrlSignal = tuple[str, str, str] | None
 
 def is_same_or_subdomain(host: str, domain: str) -> bool:
@@ -55,6 +55,57 @@ def web_host(url: str) -> str:
         return normalize_host(parsed.hostname or "")
     except ValueError:
         return ""
+
+
+# Link-protection services that rewrite every link of a message and keep the original address inside it.
+LINK_PROTECTION_HOSTS = ("safelinks.protection.outlook.com", "urldefense.com", "urldefense.proofpoint.com")
+_WEB_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
+
+
+# http(s) address carried inside a link: in a query parameter ("?url=", "?q=", "?u=")
+# or in Proofpoint formats ("/v3/__https://...__;", "/v2/url?u=https-3A__..."). "" when there is none.
+def embedded_url(url: str) -> str:
+    try:
+        parsed = urlparse(url.strip())
+        if parsed.scheme.lower() not in WEB_SCHEMES:
+            return ""
+        host = normalize_host(parsed.hostname or "")
+    except ValueError:
+        return ""
+    if host == "urldefense.com" and parsed.path.startswith("/v3/__"):
+        inner = url.strip().split("/v3/__", 1)[1].split("__;", 1)[0]
+        return inner if _WEB_URL_RE.match(inner) else ""
+    for name, value in parse_qsl(parsed.query):
+        value = value.strip()
+        if host == "urldefense.proofpoint.com" and name == "u":
+            value = unquote(value.replace("-", "%").replace("_", "/"))
+        if _WEB_URL_RE.match(value):
+            return value
+    return ""
+
+
+def is_link_protection(url: str) -> bool:
+    return any(is_same_or_subdomain(web_host(url), host) for host in LINK_PROTECTION_HOSTS)
+
+
+# The original address of a link rewritten by a link-protection service; other links are returned unchanged.
+def unwrap_link(url: str) -> str:
+    for _ in range(3):  # a link can be wrapped more than once
+        inner = embedded_url(url) if is_link_protection(url) else ""
+        if not inner:
+            break
+        url = inner
+    return url
+
+
+# Address another site forwards to: "https://www.google.com/url?q=https://evil.ru/" -> "https://evil.ru/".
+# "" when the link carries no address or carries one of its own organization.
+def redirect_target(url: str) -> str:
+    inner = embedded_url(url)
+    target = web_host(inner)
+    if not target or registered_domain(to_unicode_host(target)) == registered_domain(to_unicode_host(web_host(url))):
+        return ""
+    return inner
 
 
 # Sender domain used as a prefix of a foreign host: paypal.com.evil.ru

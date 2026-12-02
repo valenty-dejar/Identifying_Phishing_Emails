@@ -7,7 +7,7 @@ from email.utils import parseaddr
 from pathlib import Path
 from typing import Any
 
-from phishing_checker.config import PUBLIC_SUFFIX_LIST
+from phishing_checker.config import BRANDS, PUBLIC_SUFFIX_LIST
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore")
@@ -212,6 +212,34 @@ def display_name_foreign_domains(display_name: str, real_domain: str) -> list[st
         if is_public_domain(candidate) and not same_organization(candidate, real_domain):
             found.append(candidate)
     return list(dict.fromkeys(found))
+
+
+_NAME_WORD_RE = re.compile(r"\w+")
+
+
+def _name_words(text: str) -> list[str]:
+    return _NAME_WORD_RE.findall((text or "").casefold())
+
+
+# (brand name, its words, its organizational domains) from data/brands.txt.
+_BRANDS = [
+    (name, _name_words(name), {registered_domain(domain) for domain in domains})
+    for name, domains in BRANDS.items()
+]
+
+
+# Brands named in a display name whose address is on another domain: '"PayPal Security" <x@gmail.com>' -> ["PayPal"].
+def display_name_brands(display_name: str, real_domain: str) -> list[str]:
+    words = _name_words(display_name)
+    real_org = registered_domain(normalize_host(real_domain))
+    found, reported = [], []
+    for name, brand_words, domains in _BRANDS:
+        size = len(brand_words)
+        named = any(words[start:start + size] == brand_words for start in range(len(words) - size + 1))
+        if named and real_org not in domains and domains not in reported:  # one line per brand, not per spelling
+            found.append(name)
+            reported.append(domains)
+    return found
 
 
 def same_organization(host_a: str, host_b: str) -> bool:

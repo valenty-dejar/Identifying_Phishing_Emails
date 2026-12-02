@@ -1,8 +1,11 @@
+import re
+import unicodedata
 from typing import Any
 
 from phishing_checker.auth_checks import AUTH_METHODS
 from phishing_checker.content_checks import (
     analyze_attachments,
+    content_mismatch,
     find_risky_attachments,
     visible_name,
 )
@@ -10,6 +13,7 @@ from phishing_checker.defang import defang_domain, format_indicator
 from phishing_checker.domain_utils import (
     analyze_address_header,
     check_reply_to_mismatch,
+    display_name_brands,
     display_name_foreign_domains,
     extract_domain,
     normalize_ip,
@@ -17,8 +21,8 @@ from phishing_checker.domain_utils import (
     to_unicode_host,
 )
 from phishing_checker.limits import CONTENT_LIMITS, DEFAULT_LIMITS, AnalysisLimits, limit_exceeded
-from phishing_checker.url_checks import classify_url, link_text_mismatch, web_host
-from phishing_checker.urgency import find_urgency_phrases
+from phishing_checker.url_checks import classify_url, link_text_mismatch, redirect_target, web_host
+from phishing_checker.urgency import find_request_phrases, find_urgency_phrases
 
 # How each SPF/DKIM/DMARC result recorded by the receiving server maps to a severity.
 # "pass" produces no signal; results not listed here are treated as soft.
@@ -39,6 +43,9 @@ ATTACHMENT_EXTENSION_MESSAGES = {
 }
 
 INDICATOR_LEVELS = ("hard", "medium", "soft")
+
+# A message with images and fewer words of text than this is treated as mostly images.
+MIN_TEXT_WORDS = 30
 
 
 def _auth_message(method: str, result: str) -> str:
@@ -81,8 +88,9 @@ def collect_artifacts(email_data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# Check the message for phishing indicators: SPF/DKIM/DMARC results, From and Reply-To headers,
-# links, HTML forms and password fields, urgency phrases, attachments, and content skipped by a limit.
+# Check the message for phishing indicators: SPF/DKIM/DMARC results, From and Reply-To headers, links and redirects,
+# HTML forms, password fields and hidden text, image-only messages, urgency and request phrases, attachments,
+# and content skipped by a limit.
 # The status is "clean" only when no indicator was found, otherwise "indicators".
 def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_LIMITS) -> dict[str, Any]:
     signals: list[dict[str, str]] = []
@@ -134,6 +142,10 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
                     foreign,
                     "domain",
                 )
+            for brand in display_name_brands(display_name, real_domain):
+                add_signal("medium", f"From display name shows the brand '{brand}' but the address is on {defang_domain(real_domain)}")
+        if any(unicodedata.category(char) in ("Cf", "Cc") for char in from_value):
+            add_signal("soft", "From header contains invisible characters (shown as escapes in the From artifact)")
 
     reply_to_value = str(email_data.get("reply_to") or "")
     if reply_to_value.strip() and analyze_address_header(reply_to_value)["malformed"]:
@@ -154,6 +166,9 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
         if url_signal:
             level, message, indicator = url_signal
             add_signal(level, message, indicator, "url")
+        target = redirect_target(url)
+        if target:
+            add_signal("soft", f"URL forwards through {defang_domain(web_host(url))} to another address", target, "url")
     # Link text that shows one domain while the link opens another.
     for text, href in email_data.get("anchors", []):
         if len(href) > limits.max_url_length:
@@ -178,17 +193,33 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
             f"{long_urls} link(s) longer than the limit were not analyzed",
         ))
 
-    # Pressure phrases are a common lure but not malicious by themselves.
-    for language, phrases in find_urgency_phrases(email_data.get("body_text", "")).items():
-        add_signal("medium", f"Urgency keywords found ({language})", ", ".join(phrases))
+    # Text hidden with HTML styles: the reader does not see it, filters do (preview text of newsletters is hidden too).
+    hidden_text = email_data.get("hidden_text", [])
+    if hidden_text:
+        add_signal("soft", "HTML contains hidden text", " | ".join(hidden_text))
 
-    # Attachments: risky file types and names disguised with hidden characters.
+    # Text inside images (and QR codes) is not read, so a message that is mostly images cannot be checked.
+    body_text = email_data.get("body_text", "")
+    if email_data.get("image_count") and len(re.findall(r"\w+", body_text)) < MIN_TEXT_WORDS:
+        add_signal("medium", "Message is mostly images: text or a QR code inside them was not analyzed")
+
+    # Pressure and request phrases are common lures but not malicious by themselves.
+    for language, phrases in find_urgency_phrases(body_text).items():
+        add_signal("medium", f"Urgency keywords found ({language})", ", ".join(phrases))
+    for language, phrases in find_request_phrases(body_text).items():
+        add_signal("medium", f"Request for payment, data or a call found ({language})", ", ".join(phrases))
+
+    # Attachments: risky file types, names disguised with hidden characters, content that does not match the name.
     attachments = email_data.get("attachments", [])
     for level, name in find_risky_attachments(attachments):
         message = ATTACHMENT_EXTENSION_MESSAGES[level]
         add_signal(level, message, visible_name(name))
     for level, message, shown_name in analyze_attachments(attachments):
         add_signal(level, message, shown_name)
+    for name, file_type in zip(attachments, email_data.get("attachment_types", [])):
+        mismatch = content_mismatch(name, file_type)
+        if mismatch:
+            add_signal(*mismatch)
 
     # Content that was not analyzed because of a limit can hide anything: such a message is never reported as clean.
     for record in exceeded:

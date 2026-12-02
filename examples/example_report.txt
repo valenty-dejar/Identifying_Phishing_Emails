@@ -5,7 +5,7 @@ With indicators: 2
 Clean: 1
 
 Emails with indicators:
-- sample.eml (4 hard, 1 medium, 1 soft)
+- sample.eml (4 hard, 2 medium, 1 soft)
 - sample_multilang.eml (5 hard, 7 medium, 2 soft)
 
 Clean emails:
@@ -14,7 +14,7 @@ Clean emails:
 Detailed results:
 - File: sample.eml
   Received at: 2026-11-16T10:25:00+00:00
-  Result: indicators found (4 hard, 1 medium, 1 soft)
+  Result: indicators found (4 hard, 2 medium, 1 soft)
 
   Indicators:
   Hard:
@@ -24,6 +24,7 @@ Detailed results:
   - URL points to a raw IP address: hxxp://10[.]0[.]0[.]1/login
   Medium:
   - Urgency keywords found (en): URGENT, locked, immediately
+  - Request for payment, data or a call found (en): Verify your identity
   Soft:
   - DKIM result: none
 

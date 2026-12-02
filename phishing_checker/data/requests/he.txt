@@ -1,0 +1,12 @@
+# Requests for money, data or a phone call in Hebrew. Format: see ../urgency/en.txt.
+# This list has not been reviewed by native speakers: extend or replace it with your own phrases.
+# Write words without niqqud. Attached prefixes (ו, ה, ב, ל, מ, ש, כ) are matched automatically.
+העברה בנקאית
+פרטי חשבון הבנק
+שינוי פרטי חשבון
+כרטיס מתנה
+כרטיסי מתנה
+התקשר למספר
+התקשרו למספר
+הזן את הסיסמה
+פרטי כרטיס האשראי

@@ -4,13 +4,16 @@ from email import policy
 from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 import charset_normalizer
 from bs4 import BeautifulSoup
 
 from phishing_checker.auth_checks import parse_auth_results
+from phishing_checker.content_checks import content_type_of
 from phishing_checker.domain_utils import normalize_ip
 from phishing_checker.limits import DEFAULT_LIMITS, AnalysisLimits, limit_exceeded
+from phishing_checker.url_checks import redirect_target, unwrap_link
 
 # Decode one MIME part: the declared charset first, then UTF-8. 
 # When neither fits (the charset is missing or wrong), the encoding is detected from the bytes.
@@ -59,6 +62,14 @@ def extract_urls(text: str) -> list[str]:
 _NAVIGATION_ATTRIBUTES = (("a", "href"), ("area", "href"), ("form", "action"), ("iframe", "src"), ("frame", "src"))
 _REFRESH_URL_RE = re.compile(r"url\s*=\s*['\"]?([^'\"\s>]+)", re.IGNORECASE)
 _PASSWORD_TYPE_RE = re.compile(r"^\s*password\s*$", re.IGNORECASE)
+# Inline styles that hide an element: display:none, visibility:hidden, font-size:0, opacity:0.
+_HIDDEN_STYLE_RE = re.compile(
+    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0*\.?0+(?:px|pt|em|rem|%)?"
+    r"|opacity\s*:\s*0*\.?0+)\s*(?:!important\s*)?(?:;|$)",
+    re.IGNORECASE,
+)
+# Images this small are tracking pixels, not content.
+_MAX_PIXEL_SIZE = 2
 
 
 def _attribute(tag: Any, name: str) -> str:
@@ -66,58 +77,100 @@ def _attribute(tag: Any, name: str) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _is_hidden(tag: Any) -> bool:
+    return tag.has_attr("hidden") or bool(_HIDDEN_STYLE_RE.search(_attribute(tag, "style")))
+
+
+def _is_pixel(image: Any) -> bool:
+    for name in ("width", "height"):
+        size = re.match(r"\d+", _attribute(image, name))
+        if size and int(size.group(0)) <= _MAX_PIXEL_SIZE:
+            return True
+    return False
+
+
+# Strings of the page, one per line, like get_text(separator="\n", strip=True), without the strings for which skip() is true.
+def _page_text(soup: Any, skip: Any) -> str:
+    lines = []
+    for string in soup.strings:
+        if skip(string):
+            continue
+        line = string.strip()
+        if line:
+            lines.append(line)
+    return "\n".join(lines)
+
+
 # Parse one HTML part once and collect:
-# - "text": readable text;
+# - "text": text the reader sees (hidden elements left out);
+# - "hidden_text": text of elements hidden with inline styles or the "hidden" attribute;
+# - "images": number of images, tracking pixels left out;
 # - "links": URLs of links, image maps, form targets, frames and <meta> refresh redirects;
 # - "anchors": (visible text, href) of each link, to compare what is shown with where it goes;
 # - "forms": the action URL of each form ("" when the form has none);
 # - "password_field": whether the HTML asks for a password;
 # - "text_urls": URLs written as plain text outside links. The visible text of a link is not
 #   its destination (the href is), so <a href="https://evil.ru">https://bank.com</a> adds only evil.ru.
+# Relative links are made absolute with <base href> when the page has one.
 def analyze_html(html_content: str) -> dict[str, Any]:
     result: dict[str, Any] = {
-        "text": "", "links": [], "anchors": [], "forms": [], "password_field": False, "text_urls": [],
+        "text": "", "hidden_text": [], "images": 0, "links": [], "anchors": [], "forms": [],
+        "password_field": False, "text_urls": [],
     }
     if not html_content:
         return result
     soup = BeautifulSoup(html_content, "html.parser")
+
+    base_tag = soup.find("base", href=True)
+    base = normalize_url(_attribute(base_tag, "href")) if base_tag else ""
+    if not re.match(r"https?://", base, re.IGNORECASE):
+        base = ""
+
+    def resolve(value: str) -> str:
+        value = normalize_url(value)
+        if not base or not value or value.startswith("#"):
+            return value
+        try:
+            return value if urlparse(value).scheme else urljoin(base, value)
+        except ValueError:
+            return value
 
     links = []
     for tag_name, attribute in _NAVIGATION_ATTRIBUTES:
         for tag in soup.find_all(tag_name):
             value = _attribute(tag, attribute)
             if value:
-                links.append(normalize_url(value))
+                links.append(resolve(value))
     for meta in soup.find_all("meta"):
         if _attribute(meta, "http-equiv").lower() == "refresh":
             match = _REFRESH_URL_RE.search(_attribute(meta, "content"))
             if match:
-                links.append(normalize_url(match.group(1)))
+                links.append(resolve(match.group(1)))
 
     for tag in soup.find_all("a"):
         href = _attribute(tag, "href")
         text = tag.get_text(" ", strip=True)
         if href and text:
-            result["anchors"].append((text, normalize_url(href)))
+            result["anchors"].append((text, resolve(href)))
 
-    result["forms"] = [normalize_url(_attribute(form, "action")) for form in soup.find_all("form")]
+    hidden = [tag for tag in soup.find_all(True) if _is_hidden(tag)]
+    hidden_ids = {id(tag) for tag in hidden}
+    for tag in hidden:
+        if not any(id(parent) in hidden_ids for parent in tag.parents):  # the outermost hidden element only
+            text = tag.get_text(" ", strip=True)
+            if re.search(r"\w", text):
+                result["hidden_text"].append(text)
+
+    result["images"] = sum(1 for image in soup.find_all("img") if _attribute(image, "src") and not _is_pixel(image))
+    result["forms"] = [resolve(_attribute(form, "action")) for form in soup.find_all("form")]
     result["password_field"] = soup.find("input", attrs={"type": _PASSWORD_TYPE_RE}) is not None
     result["links"] = list(dict.fromkeys(links))
-    result["text"] = normalize_text(soup.get_text(separator="\n", strip=True))
-    result["text_urls"] = extract_urls(_text_outside_links(soup))
+    in_hidden = (lambda string: any(id(parent) in hidden_ids for parent in string.parents)) if hidden_ids else (lambda string: False)
+    result["text"] = normalize_text(_page_text(soup, in_hidden))
+    result["text_urls"] = extract_urls(
+        _page_text(soup, lambda string: any(parent.name == "a" and _attribute(parent, "href") for parent in string.parents))
+    )
     return result
-
-
-# The page text without the text inside <a href> links.
-def _text_outside_links(soup: Any) -> str:
-    lines = []
-    for string in soup.strings:
-        if any(parent.name == "a" and _attribute(parent, "href") for parent in string.parents):
-            continue
-        line = string.strip()
-        if line:
-            lines.append(line)
-    return "\n".join(lines)
 
 # MIME parts to analyze: at most limits.max_mime_parts, the excess is reported.
 def collect_parts(message: Any, limits: AnalysisLimits, exceeded: list[dict[str, Any]]) -> list[Any]:
@@ -154,7 +207,9 @@ def extract_body(
     exceeded: list[dict[str, Any]],
 ) -> tuple[str, dict[str, Any]]:
     texts: list[str] = []
-    found: dict[str, Any] = {"text_urls": [], "links": [], "anchors": [], "forms": [], "password_field": False}
+    found: dict[str, Any] = {
+        "text_urls": [], "links": [], "anchors": [], "forms": [], "password_field": False, "hidden_text": [], "images": 0,
+    }
 
     for number, part in enumerate(parts, 1):
         content_type = part.get_content_type()
@@ -174,17 +229,23 @@ def extract_body(
                 found["anchors"].extend(details["anchors"])
                 found["forms"].extend(details["forms"])
                 found["password_field"] = found["password_field"] or details["password_field"]
+                found["hidden_text"].extend(details["hidden_text"])
+                found["images"] += details["images"]
 
     return "\n".join(text for text in texts if text), found
 
-# Gather attachment names from the analyzed MIME parts.
-def extract_attachments(parts: list[Any]) -> list[str]:
-    attachments: list[str] = []
+# Names of the attachments in the analyzed MIME parts, and the file type of each one found from its first bytes
+# ("exe", "zip", "pdf"... or "" when not recognized). The bytes are only read here, never saved or opened.
+def extract_attachments(parts: list[Any]) -> tuple[list[str], list[str]]:
+    names: list[str] = []
+    types: list[str] = []
     for part in parts:
         filename = part.get_filename()
         if filename:
-            attachments.append(filename)
-    return attachments
+            payload = part.get_payload(decode=True)
+            names.append(filename)
+            types.append(content_type_of(payload) if isinstance(payload, bytes) else "")
+    return names, types
 
 _BRACKETED_IP_RE = re.compile(r"\[(?:IPv6:)?([0-9A-Fa-f:.]+)\]")
 _CLIENT_IP_RE = re.compile(r"client-ip=([0-9A-Fa-f:.]+)", re.IGNORECASE)
@@ -249,13 +310,22 @@ def parse_email(raw_email: str | bytes, limits: AnalysisLimits = DEFAULT_LIMITS)
     exceeded: list[dict[str, Any]] = []
     parts = collect_parts(message, limits, exceeded)
     body_text, found = extract_body(parts, limits, exceeded)
-    urls = list(dict.fromkeys(found["text_urls"] + found["links"]))
+    # Links rewritten by link-protection services are checked as their original address;
+    # the address a redirect forwards to is checked too.
+    urls = []
+    for url in found["text_urls"] + found["links"]:
+        url = unwrap_link(url)
+        urls.append(url)
+        target = redirect_target(url)
+        if target:
+            urls.append(unwrap_link(target))
+    urls = list(dict.fromkeys(urls))
     if len(urls) > limits.max_urls:
         exceeded.append(limit_exceeded(
             "max_urls", len(urls), limits.max_urls, f"only the first {limits.max_urls} were checked",
         ))
         urls = urls[:limits.max_urls]
-    anchors = list(dict.fromkeys(found["anchors"]))
+    anchors = list(dict.fromkeys((text, unwrap_link(href)) for text, href in found["anchors"]))
     if len(anchors) > limits.max_urls:
         exceeded.append(limit_exceeded(
             "max_urls", len(anchors), limits.max_urls,
@@ -263,7 +333,7 @@ def parse_email(raw_email: str | bytes, limits: AnalysisLimits = DEFAULT_LIMITS)
             detail="link texts",
         ))
         anchors = anchors[:limits.max_urls]
-    attachments = extract_attachments(parts)
+    attachments, attachment_types = extract_attachments(parts)
     auth = parse_auth_results(message)
 
     parsed = {
@@ -274,13 +344,17 @@ def parse_email(raw_email: str | bytes, limits: AnalysisLimits = DEFAULT_LIMITS)
         "reply_to": reply_to,
         "subject": subject,
         "date": parsed_date,
+        # Text the reader sees; text hidden with HTML styles is kept apart.
         "body_text": body_text,
+        "hidden_text": found["hidden_text"],
+        "image_count": found["images"],
         "urls": urls,
         # HTML details: (visible text, href) of links, form targets, password inputs.
         "anchors": anchors,
         "forms": list(dict.fromkeys(found["forms"])),
         "password_field": found["password_field"],
         "attachments": attachments,
+        "attachment_types": attachment_types,
         "spf": auth["spf"],
         "dkim": auth["dkim"],
         "dmarc": auth["dmarc"],

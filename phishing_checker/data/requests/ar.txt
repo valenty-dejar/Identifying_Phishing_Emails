@@ -1,0 +1,12 @@
+# Requests for money, data or a phone call in Arabic. Format: see ../urgency/en.txt.
+# This list has not been reviewed by native speakers: extend or replace it with your own phrases.
+# Diacritics (harakat), tatweel and alef/hamza variants are ignored when matching.
+تحويل بنكي
+تفاصيل الحساب البنكي
+تغيير الحساب البنكي
+بطاقة هدايا
+بطاقات هدايا
+اتصل بالرقم
+اتصل بنا على
+أدخل كلمة المرور
+بيانات البطاقة

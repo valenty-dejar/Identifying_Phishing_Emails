@@ -1,0 +1,75 @@
+# Brands often named in the From display name of phishing mail, with the domains they send from.
+# Format: "Brand name: domain domain ...". The name matches whole words, case-insensitively;
+# subdomains of a listed domain also count ("email.apple.com" for "apple.com").
+# A brand in the display name with an address on any other domain is reported.
+# Leave out names that are common words ("Meta", "Visa", "Zoom"): they match unrelated senders.
+
+Microsoft: microsoft.com microsoftonline.com office.com office365.com outlook.com live.com sharepoint.com sharepointonline.com onedrive.com azure.com mail.microsoft skype.com xbox.com
+OneDrive: onedrive.com microsoft.com sharepoint.com sharepointonline.com live.com
+SharePoint: sharepoint.com sharepointonline.com microsoft.com
+Apple: apple.com icloud.com itunes.com
+iCloud: icloud.com apple.com
+Google: google.com youtube.com
+Gmail: google.com
+Amazon: amazon.com amazon.co.uk amazon.de amazon.fr amazon.it amazon.es amazon.ca amazon.com.au amazon.co.jp amazon.in amazonaws.com aws.com
+PayPal: paypal.com paypal.me paypal.de paypal.co.uk
+Netflix: netflix.com
+Facebook: facebook.com facebookmail.com meta.com
+Instagram: instagram.com facebookmail.com
+WhatsApp: whatsapp.com
+LinkedIn: linkedin.com
+DHL: dhl.com dhl.de
+FedEx: fedex.com
+USPS: usps.com usps.gov
+DocuSign: docusign.com docusign.net
+Dropbox: dropbox.com dropboxmail.com
+Adobe: adobe.com
+Coinbase: coinbase.com
+Binance: binance.com
+Wells Fargo: wellsfargo.com
+Bank of America: bankofamerica.com bofa.com
+American Express: americanexpress.com aexp.com
+Mastercard: mastercard.com
+Spotify: spotify.com
+eBay: ebay.com ebay.co.uk ebay.de
+Yahoo: yahoo.com yahoo-inc.com
+Telegram: telegram.org
+
+# Russia
+Сбербанк: sberbank.ru sberbank.com sber.ru
+Сбер: sberbank.ru sberbank.com sber.ru
+Sberbank: sberbank.ru sberbank.com sber.ru
+Госуслуги: gosuslugi.ru
+Тинькофф: tinkoff.ru tbank.ru
+Т-Банк: tbank.ru tinkoff.ru
+Альфа-Банк: alfabank.ru
+ВТБ: vtb.ru
+Почта России: pochta.ru
+Яндекс: yandex.ru yandex.com ya.ru yandex.net
+Yandex: yandex.ru yandex.com ya.ru yandex.net
+Ozon: ozon.ru
+Wildberries: wildberries.ru wb.ru
+
+# Israel
+Bank Hapoalim: bankhapoalim.co.il
+Hapoalim: bankhapoalim.co.il
+בנק הפועלים: bankhapoalim.co.il
+Bank Leumi: leumi.co.il
+בנק לאומי: leumi.co.il
+Discount Bank: discountbank.co.il
+בנק דיסקונט: discountbank.co.il
+Mizrahi Tefahot: mizrahi-tefahot.co.il
+מזרחי טפחות: mizrahi-tefahot.co.il
+Isracard: isracard.co.il
+ישראכרט: isracard.co.il
+Israel Post: israelpost.co.il
+דואר ישראל: israelpost.co.il
+Bituach Leumi: btl.gov.il
+ביטוח לאומי: btl.gov.il
+רשות המסים: taxes.gov.il
+Israel Electric: iec.co.il
+חברת החשמל: iec.co.il
+Bezeq: bezeq.co.il
+בזק: bezeq.co.il
+Cellcom: cellcom.co.il
+סלקום: cellcom.co.il
