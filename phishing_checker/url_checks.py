@@ -47,7 +47,6 @@ def is_shortened_host(host: str) -> bool:
 
 
 # Host of an http(s) URL, or "" for any other kind of link (mailto:, tel:, "#top", javascript:).
-# Only links with a web host are eligible for external reputation lookups.
 def web_host(url: str) -> str:
     try:
         parsed = urlparse(url.strip())

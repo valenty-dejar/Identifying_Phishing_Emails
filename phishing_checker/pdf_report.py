@@ -228,10 +228,6 @@ def _message(doc: _Document, view: dict) -> None:
             rows += [[level.upper(), item] for item in view["indicators"][level]]
         doc.table(rows, col_widths=(18, WIDTH - 18), bold_first_column=True)
 
-    if view["notes"]:
-        doc.label("Notes on the analysis")
-        doc.table([[note] for note in view["notes"]], col_widths=(WIDTH,), headings=False)
-
     if view["artifacts"]:
         doc.label("Artifacts")
         rows = []

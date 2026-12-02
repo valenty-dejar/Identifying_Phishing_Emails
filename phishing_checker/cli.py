@@ -1,16 +1,14 @@
 import argparse
 import errno
-import math
 import os
 import sys
 from datetime import datetime
 from pathlib import Path
 
-from phishing_checker.analysis import analyze_email, vt_candidates
+from phishing_checker.analysis import analyze_email
 from phishing_checker.limits import DEFAULT_LIMITS, MB, AnalysisLimits, describe_limit, limit_exceeded
 from phishing_checker.parser import parse_email
 from phishing_checker.report import render_batch_report, render_report, sanitize
-from phishing_checker.reputation import configure_virustotal
 
 # Raw bytes: each MIME part is decoded with its own declared charset by the parser.
 def read_email_file(path: str) -> bytes:
@@ -65,7 +63,7 @@ def error_result(path: str, message: str, limits_exceeded=None) -> dict:
         "received_at": None,
         "status": "error",
         "error": message,
-        "signal_summary": {"hard": [], "medium": [], "soft": [], "note": []},
+        "signal_summary": {"hard": [], "medium": [], "soft": []},
         "signals": [],
         "artifacts": {},
         "limits_exceeded": list(limits_exceeded or []),
@@ -86,29 +84,20 @@ def load_email(path: str, limits: AnalysisLimits = DEFAULT_LIMITS):
     except Exception as exc:  # one broken file must not stop the whole batch
         return None, error_result(path, f"analysis failed: {type(exc).__name__}: {exc}")
 
-def analyze_parsed(path: str, parsed: dict, offline: bool = False, limits: AnalysisLimits = DEFAULT_LIMITS) -> dict:
+def analyze_parsed(path: str, parsed: dict, limits: AnalysisLimits = DEFAULT_LIMITS) -> dict:
     try:
-        result = analyze_email(parsed, external_checks=not offline, limits=limits)
+        result = analyze_email(parsed, limits=limits)
     except Exception as exc:  # one broken file must not stop the whole batch
         return error_result(path, f"analysis failed: {type(exc).__name__}: {exc}")
     result["file"] = Path(path).name
     result["received_at"] = parsed.get("date")
     return result
 
-def analyze_email_file(path: str, offline: bool = False, limits: AnalysisLimits = DEFAULT_LIMITS):
+def analyze_email_file(path: str, limits: AnalysisLimits = DEFAULT_LIMITS):
     parsed, error = load_email(path, limits)
     if error:
         return error
-    return analyze_parsed(path, parsed, offline=offline, limits=limits)
-
-# Unique VirusTotal domains of the run and the approximate time --vt-wait needs for them.
-def estimate_vt_wait(parsed_emails, limits: AnalysisLimits = DEFAULT_LIMITS):
-    domains = set()
-    for parsed in parsed_emails:
-        candidates = vt_candidates(parsed, limits)[:limits.max_vt_domains_per_email]
-        domains.update(domain for _, domain in candidates)
-    seconds = max(0, len(domains) - 1) * 60.0 / max(1, limits.vt_requests_per_minute)
-    return len(domains), seconds
+    return analyze_parsed(path, parsed, limits=limits)
 
 # Warnings printed to the terminal, so exceeded limits are noticed even if the report is not opened.
 def terminal_warnings(results, run_limits=None, skipped_files=None) -> list:
@@ -192,11 +181,6 @@ def build_limits(args) -> AnalysisLimits:
         max_urls=args.max_urls,
         max_url_length=args.max_url_length,
         max_mime_parts=args.max_mime_parts,
-        max_vt_domains_per_email=args.max_vt_domains,
-        max_external_seconds=args.max_external_seconds,
-        vt_max_requests=args.vt_max_requests,
-        vt_requests_per_minute=args.vt_rpm,
-        vt_wait=args.vt_wait,
     )
 
 # CLI entry point for analyzing one or many email files from the terminal.
@@ -214,11 +198,6 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--pdf", action="store_true", help="Also write the report as a PDF next to the text file")
     parser.add_argument("--force", action="store_true", help="Replace report files that already exist")
-    parser.add_argument(
-        "--offline",
-        action="store_true",
-        help="Local checks only: no external reputation services",
-    )
     limits_group = parser.add_argument_group("limits")
     limits_group.add_argument("--max-files", type=_positive_int, default=defaults.max_files,
                               help=f"Files analyzed per run (default {defaults.max_files})")
@@ -232,16 +211,6 @@ def main(argv=None) -> int:
                               help=f"Longest link analyzed, in characters (default {defaults.max_url_length})")
     limits_group.add_argument("--max-mime-parts", type=_positive_int, default=defaults.max_mime_parts,
                               help=f"MIME parts analyzed per message (default {defaults.max_mime_parts})")
-    limits_group.add_argument("--max-vt-domains", type=_positive_int, default=defaults.max_vt_domains_per_email,
-                              help=f"VirusTotal domain lookups per message (default {defaults.max_vt_domains_per_email})")
-    limits_group.add_argument("--max-external-seconds", type=_positive_float, default=defaults.max_external_seconds,
-                              help=f"Time for external lookups per message, in seconds (default {defaults.max_external_seconds:g})")
-    limits_group.add_argument("--vt-max-requests", type=_positive_int, default=defaults.vt_max_requests,
-                              help=f"VirusTotal requests per run without --vt-wait (default {defaults.vt_max_requests})")
-    limits_group.add_argument("--vt-wait", action="store_true",
-                              help="Check every domain in VirusTotal, waiting between requests to respect --vt-rpm")
-    limits_group.add_argument("--vt-rpm", type=_positive_int, default=defaults.vt_requests_per_minute,
-                              help=f"VirusTotal requests per minute allowed by your API key (default {defaults.vt_requests_per_minute})")
     args = parser.parse_args(argv)
     limits = build_limits(args)
 
@@ -251,19 +220,8 @@ def main(argv=None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     files, run_limits, skipped_files = limit_files(found, limits)
-    configure_virustotal(limits.vt_max_requests, limits.vt_wait, limits.vt_requests_per_minute)
 
-    loaded = [(str(path), *load_email(str(path), limits)) for path in files]
-
-    if limits.vt_wait and not args.offline and os.getenv("VT_API_KEY"):
-        count, seconds = estimate_vt_wait([parsed for _, parsed, _ in loaded if parsed], limits)
-        print(f"VirusTotal: {count} domain(s) to check, about {math.ceil(seconds / 60)} min (--vt-wait)",
-              file=sys.stderr)
-
-    results = [
-        error or analyze_parsed(path, parsed, offline=args.offline, limits=limits)
-        for path, parsed, error in loaded
-    ]
+    results = [analyze_email_file(str(path), limits) for path in files]
 
     single = len(results) == 1 and not run_limits
     reports = []

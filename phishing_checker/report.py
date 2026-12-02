@@ -4,8 +4,6 @@ from phishing_checker.defang import defang_domain, format_indicator
 from phishing_checker.limits import describe_limit
 from phishing_checker.analysis import INDICATOR_LEVELS
 
-REPORT_LEVELS = INDICATOR_LEVELS + ("note",)
-
 # Longest value (URL, file name, header) shown in a report; analysis always uses the full value.
 MAX_VALUE_LENGTH = 300
 
@@ -51,7 +49,8 @@ def sanitize(value, limit=MAX_VALUE_LENGTH) -> str:
 
 
 def _signal_text(signal: dict) -> str:
-    # Messages are written by the analyzer; only the indicator comes from the email and is truncated.
+    # The message is analyzer text, sometimes with a domain taken from the email; it is sanitized in full.
+    # The indicator is the raw value from the email; it is sanitized, defanged and truncated.
     text = sanitize(signal.get("message", ""), limit=None)
     indicator = signal.get("indicator")
     if indicator:
@@ -59,17 +58,13 @@ def _signal_text(signal: dict) -> str:
     return text
 
 
-# Sanitized lines per level ("hard", "medium", "soft", "note").
-# Results with raw "signals" are rendered from them; otherwise the prepared strings are sanitized.
+# Sanitized lines per level ("hard", "medium", "soft"), rendered from the raw "signals".
 def _summary(result: dict) -> dict:
-    signals = result.get("signals")
-    if isinstance(signals, list):
-        return {
-            level: [_signal_text(signal) for signal in signals if signal.get("level") == level]
-            for level in REPORT_LEVELS
-        }
-    signal_summary = result.get("signal_summary", {})
-    return {level: [sanitize(item) for item in signal_summary.get(level, [])] for level in REPORT_LEVELS}
+    signals = result.get("signals") or []
+    return {
+        level: [_signal_text(signal) for signal in signals if signal.get("level") == level]
+        for level in INDICATOR_LEVELS
+    }
 
 
 def _counts_text(summary: dict) -> str:
@@ -123,14 +118,13 @@ def message_view(result: dict) -> dict:
     summary = _summary(result)
     return {
         "file": sanitize(result.get("file", "unknown")),
-        "received_at": sanitize(result.get("received_at") or result.get("date") or "unknown"),
+        "received_at": sanitize(result.get("received_at") or "unknown"),
         "status": result.get("status"),
         "status_text": _status_text(result, summary),
         "counts_text": _counts_text(summary),
         "error": sanitize(result["error"]) if result.get("error") else "",
         "limits": [sanitize(describe_limit(record), limit=None) for record in result.get("limits_exceeded") or []],
-        "indicators": {level: summary[level] for level in INDICATOR_LEVELS},
-        "notes": summary["note"],
+        "indicators": summary,
         "artifacts": _artifact_entries(result.get("artifacts") or {}),
     }
 
@@ -193,9 +187,6 @@ def _message_lines(view: dict) -> list:
         for level in INDICATOR_LEVELS:
             lines.append(f"{level.capitalize()}:")
             lines.extend(f"- {item}" for item in view["indicators"][level] or ["None"])
-    if view["notes"]:
-        lines += ["", "Notes (about the analysis, not the message):"]
-        lines.extend(f"- {item}" for item in view["notes"])
 
     artifact_lines = _artifact_lines(view["artifacts"])
     if artifact_lines:

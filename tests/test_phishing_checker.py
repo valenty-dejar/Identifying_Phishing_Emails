@@ -7,7 +7,6 @@ from phishing_checker.config import SHORT_URL_HOSTS
 from phishing_checker.domain_utils import check_reply_to_mismatch, extract_domain, registered_domain
 from phishing_checker.parser import parse_email
 from phishing_checker.report import render_batch_report, render_report
-from phishing_checker.reputation import check_external_reputation
 from phishing_checker.analysis import analyze_email
 from phishing_checker.url_checks import classify_url
 
@@ -43,36 +42,6 @@ Content-Type: text/html; charset=utf-8
     assert "https://secure-bank-login.example/verify" in result["urls"]
 
 
-def test_external_reputation_unavailable_without_config():
-    result = check_external_reputation("https://example.com/login")
-
-    assert result["status"] == "not_configured"
-    assert "external intel unavailable" in result["reason"].lower()
-
-
-def test_analyze_email_skips_external_checks_for_suspicious_url(monkeypatch):
-    calls = []
-
-    def fake_external_check(url):
-        calls.append(url)
-        return {"status": "clean", "reason": "should not be called"}
-
-    monkeypatch.setattr("phishing_checker.analysis.check_external_reputation", fake_external_check)
-
-    email_data = {
-        "from": "security@bank.example",
-        "reply_to": "alerts@bank.example",
-        "urls": ["http://10.0.0.1/login"],
-        "body_text": "",
-        "attachments": [],
-    }
-
-    result = analyze_email(email_data)
-
-    assert calls == []
-    assert any("raw IP address" in reason for reason in result["signal_summary"]["hard"])
-
-
 def test_collect_email_files_from_directory(tmp_path):
     folder = tmp_path / "emails"
     folder.mkdir()
@@ -85,10 +54,14 @@ def test_collect_email_files_from_directory(tmp_path):
     assert [path.name for path in collected] == ["one.eml", "three.eml"]
 
 
+def _signal(level: str, message: str, indicator: str = "") -> dict:
+    return {"level": level, "message": message, "indicator": indicator, "kind": "text"}
+
+
 def test_render_batch_report():
     result = [
-        {"file": "one.eml", "status": "indicators", "signal_summary": {"hard": ["SPF failed"]}},
-        {"file": "two.eml", "status": "clean", "signal_summary": {}},
+        {"file": "one.eml", "status": "indicators", "signals": [_signal("hard", "SPF failed")]},
+        {"file": "two.eml", "status": "clean", "signals": []},
         {"file": "three.eml", "status": "error", "error": "broken"},
     ]
 
@@ -129,8 +102,8 @@ def test_any_indicator_level_means_not_clean_and_there_is_no_verdict():
     soft_only = {"from": "a@bank.example", "urls": ["https://site-x.com/"], **PASSING_AUTH}
     nothing = {"from": "a@bank.example", **PASSING_AUTH}
 
-    soft_result = analyze_email(soft_only, external_checks=False)
-    clean_result = analyze_email(nothing, external_checks=False)
+    soft_result = analyze_email(soft_only)
+    clean_result = analyze_email(nothing)
 
     assert soft_result["signal_summary"]["soft"]
     assert soft_result["status"] == "indicators"
@@ -303,50 +276,15 @@ Go to www.paypal.com.evil.ru/login now
     assert any("imitates the sender domain" in item for item in result["signal_summary"]["hard"])
 
 
-def test_external_intel_unavailable_reported_once():
-    email_data = {
-        "from": "a@bank.example",
-        "spf": "pass",
-        "dkim": "pass",
-        "dmarc": "pass",
-        "urls": ["https://one.example.net/", "https://two.example.net/"],
-    }
-
-    result = analyze_email(email_data)
-
-    # A missing API key is a note about the analysis: it is reported once and does not make the message unclean.
-    assert result["signal_summary"]["note"].count("External intel unavailable") == 1
-    assert "External intel unavailable" not in result["signal_summary"]["soft"]
-
-
-def test_notes_alone_do_not_make_a_message_unclean(monkeypatch):
-    monkeypatch.setattr(
-        "phishing_checker.analysis.check_external_reputation",
-        lambda url: {"status": "not_configured", "reason": "no key"},
-    )
-    # vt_candidates is patched so one lookup happens without any URL that would raise an indicator itself.
-    email_data = {"from": "a@bank.example", "spf": "pass", "dkim": "pass", "dmarc": "pass", "urls": []}
-    monkeypatch.setattr(
-        "phishing_checker.analysis.vt_candidates", lambda *args, **kwargs: [("https://bank.example/", "bank.example")]
-    )
-
-    result = analyze_email(email_data)
-
-    assert result["signal_summary"]["note"] == ["External intel unavailable"]
-    assert result["status"] == "clean"
-    assert "Notes (about the analysis, not the message):\n- External intel unavailable" in render_report(result)
-
-
 def test_render_report_includes_file_and_received_at():
     result = {
         "file": "sample.eml",
         "received_at": "2024-11-15T12:30:00+00:00",
         "status": "indicators",
-        "signal_summary": {
-            "hard": ["SPF failed"],
-            "medium": ["Urgency keywords found: urgent"],
-            "soft": [],
-        },
+        "signals": [
+            _signal("hard", "SPF failed"),
+            _signal("medium", "Urgency keywords found", "urgent"),
+        ],
     }
 
     report = render_report(result)
@@ -358,7 +296,7 @@ def test_render_report_includes_file_and_received_at():
 
 
 def test_report_has_no_verdict_risk_level_or_score():
-    result = {"file": "sample.eml", "status": "indicators", "signal_summary": {"hard": ["SPF failed"]}}
+    result = {"file": "sample.eml", "status": "indicators", "signals": [_signal("hard", "SPF failed")]}
 
     report = render_report(result)
 
@@ -368,7 +306,7 @@ def test_report_has_no_verdict_risk_level_or_score():
 
 def test_clean_report_says_the_message_is_clean_and_lists_artifacts():
     raw = (PROJECT_ROOT / "sample_clean.eml").read_text(encoding="utf-8")
-    result = analyze_email(parse_email(raw), external_checks=False)
+    result = analyze_email(parse_email(raw))
     result["file"] = "sample_clean.eml"
 
     report = render_report(result)
@@ -383,7 +321,7 @@ def test_clean_report_says_the_message_is_clean_and_lists_artifacts():
 
 def test_artifacts_list_everything_found_in_the_message():
     raw = (PROJECT_ROOT / "sample.eml").read_text(encoding="utf-8")
-    result = analyze_email(parse_email(raw), external_checks=False)
+    result = analyze_email(parse_email(raw))
     artifacts = result["artifacts"]
 
     assert artifacts["sender_domain"] == "paypal.com"

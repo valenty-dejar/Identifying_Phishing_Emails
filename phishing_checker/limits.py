@@ -14,11 +14,6 @@ class AnalysisLimits:
     max_urls: int = 1000
     max_url_length: int = 2048
     max_mime_parts: int = 500
-    max_vt_domains_per_email: int = 10
-    max_external_seconds: float = 30.0
-    vt_max_requests: int = 4
-    vt_requests_per_minute: int = 4
-    vt_wait: bool = False
 
 
 DEFAULT_LIMITS = AnalysisLimits()
@@ -31,9 +26,6 @@ LIMIT_INFO = {
     "max_urls": ("Links", "count", "raise with --max-urls"),
     "max_url_length": ("URL length", "chars", "raise with --max-url-length"),
     "max_mime_parts": ("MIME parts", "count", "raise with --max-mime-parts"),
-    "max_vt_domains_per_email": ("VirusTotal domains per email", "count", "raise with --max-vt-domains"),
-    "max_external_seconds": ("External check time", "seconds", "raise with --max-external-seconds"),
-    "vt_max_requests": ("VirusTotal requests per run", "count", "use --vt-wait to check all domains"),
 }
 
 # Limits whose excess means part of the message content was not analyzed.
@@ -59,8 +51,6 @@ def format_amount(amount: float | None, unit: str) -> str:
         return ""
     if unit == "bytes":
         return f"{amount / MB:.1f} MB"
-    if unit == "seconds":
-        return f"{amount:g} s"
     if unit == "chars":
         return f"{int(amount)} characters"
     return str(int(amount))

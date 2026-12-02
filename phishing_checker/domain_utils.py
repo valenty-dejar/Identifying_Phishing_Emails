@@ -163,7 +163,7 @@ def organization_label(host: str) -> str:
 
 
 # True only for names under a real public suffix (paypal.com, bank.co.uk, attacker.github.io).
-# Internal names (intranet.corp, host.local, bank.example), single labels and IPs are not public and must never be sent to external services.
+# Internal names (intranet.corp, host.local, bank.example), single labels and IPs are not public.
 def is_public_domain(host: str) -> bool:
     host = normalize_host(host)
     if not host or is_ip(host) or not _DOMAIN_RE.match(host):

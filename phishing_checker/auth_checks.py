@@ -3,7 +3,8 @@ from typing import Any
 
 AUTH_METHODS = ("spf", "dkim", "dmarc")
 
-# Results that RFC 8601 defines for these methods; anything else is kept as-is and treated as a soft indicator by the analysis.
+# Non-standard result names some servers write, mapped to their RFC 8601 name.
+# Unknown results are kept as-is; the analysis treats them as soft indicators.
 _RESULT_ALIASES = {"hardfail": "fail"}
 
 _RESINFO_RE = re.compile(r"^\s*(spf|dkim|dmarc)\s*=\s*([a-z]+)", re.IGNORECASE)

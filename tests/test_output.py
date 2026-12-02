@@ -18,7 +18,7 @@ def _mode(path) -> int:
 
 
 def _result(name: str) -> dict:
-    result = analyze_email(parse_email((PROJECT_ROOT / name).read_bytes()), external_checks=False)
+    result = analyze_email(parse_email((PROJECT_ROOT / name).read_bytes()))
     result["file"] = name
     return result
 
@@ -96,7 +96,7 @@ def test_cli_refuses_to_replace_a_report_without_force(tmp_path, capsys):
     output = tmp_path / "r.txt"
     output.write_text("keep")
 
-    code = main.main([str(PROJECT_ROOT / "sample.eml"), "--offline", "--output", str(output)])
+    code = main.main([str(PROJECT_ROOT / "sample.eml"), "--output", str(output)])
 
     assert code == 2
     assert output.read_text() == "keep"
@@ -107,7 +107,7 @@ def test_cli_force_replaces_the_report(tmp_path):
     output = tmp_path / "r.txt"
     output.write_text("old")
 
-    code = main.main([str(PROJECT_ROOT / "sample.eml"), "--offline", "--output", str(output), "--force"])
+    code = main.main([str(PROJECT_ROOT / "sample.eml"), "--output", str(output), "--force"])
 
     assert code == 0
     assert output.read_text(encoding="utf-8").startswith("File: sample.eml")
@@ -117,7 +117,7 @@ def test_cli_force_replaces_the_report(tmp_path):
 def test_cli_does_not_write_the_text_report_when_the_pdf_name_is_taken(tmp_path):
     (tmp_path / "r.pdf").write_text("keep")
 
-    code = main.main([str(PROJECT_ROOT / "sample.eml"), "--offline", "--pdf", "--output", str(tmp_path / "r")])
+    code = main.main([str(PROJECT_ROOT / "sample.eml"), "--pdf", "--output", str(tmp_path / "r")])
 
     assert code == 2
     assert not (tmp_path / "r.txt").exists()
@@ -125,8 +125,8 @@ def test_cli_does_not_write_the_text_report_when_the_pdf_name_is_taken(tmp_path)
 
 
 def test_cli_writes_pdf_only_when_asked(tmp_path, capsys):
-    main.main([str(PROJECT_ROOT / "sample.eml"), "--offline", "--output", str(tmp_path / "plain")])
-    main.main([str(PROJECT_ROOT / "sample.eml"), "--offline", "--pdf", "--output", str(tmp_path / "both")])
+    main.main([str(PROJECT_ROOT / "sample.eml"), "--output", str(tmp_path / "plain")])
+    main.main([str(PROJECT_ROOT / "sample.eml"), "--pdf", "--output", str(tmp_path / "both")])
 
     assert sorted(path.name for path in tmp_path.iterdir()) == ["both.pdf", "both.txt", "plain.txt"]
     assert (tmp_path / "both.pdf").read_bytes().startswith(b"%PDF-")
@@ -137,7 +137,7 @@ def test_cli_writes_pdf_only_when_asked(tmp_path, capsys):
 def test_cli_default_name_is_written_in_the_current_folder(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
-    main.main([str(PROJECT_ROOT / "sample.eml"), "--offline"])
+    main.main([str(PROJECT_ROOT / "sample.eml")])
 
     names = [path.name for path in tmp_path.iterdir()]
     assert len(names) == 1 and names[0].startswith("phishing_report_") and names[0].endswith(".txt")

@@ -6,16 +6,10 @@ A command-line tool for triaging suspicious `.eml` files. It checks each message
 
 1. **Read.** `.eml` files are collected from the given files and folders (folders are searched recursively). A file larger than the size limit is skipped and listed as `not analyzed`.
 2. **Parse.** The message is parsed with Python's `email` package. The tool extracts the headers, the text of `text/plain` and `text/html` parts, links (from text, `<a>`, `<area>`, `<form action>`, frames and `<meta>` refresh), forms, password fields and attachment names. Attachments are never opened or saved.
-3. **Check.** Local checks run on the headers, links, HTML and attachments. With API keys set, link domains are looked up in VirusTotal and the sending server IP in AbuseIPDB.
+3. **Check.** The checks run on the headers, links, HTML and attachments.
 4. **Report.** Each finding becomes an indicator: `hard`, `medium` or `soft`. A message is `clean` only when no indicator of any level is found.
 
 Domains are compared by organization (`mail.bank.com` and `bank.com` are the same) using the Public Suffix List bundled with `tldextract`.
-
-**What leaves the machine.** With API keys:
-
-- VirusTotal receives only organizational domains of web links (`evil.example`, never the full URL), at most 10 per message and, without `--vt-wait`, 4 per run, most suspicious first. Links that already raised a hard indicator are not sent, nor is the sender's own domain when the message passed DMARC.
-- AbuseIPDB receives the public IP of the server that delivered the message.
-- Internal names (`host.local`, `intranet.corp`) and private IPs are never sent.
 
 ## Checks
 
@@ -47,10 +41,6 @@ Domains are compared by organization (`mail.bank.com` and `bank.com` are the sam
 | | Text-direction override in the name (`photo\u202egnp.js` shown as `photosj.png`) | hard |
 | | Archive, disk image, web page or OneNote file (`.zip`, `.iso`, `.html`, `.svg`, `.one`…) | medium |
 | | Hidden or trailing characters in the name (`invoice.exe .`), including direction marks | medium |
-| Reputation | VirusTotal: 2+ engines flag the domain | hard |
-| | VirusTotal: 1 engine or a "suspicious" verdict | medium |
-| | VirusTotal: no report for the domain | soft |
-| | AbuseIPDB confidence score 80+ / 50+ for the sending IP | hard / medium |
 | Analysis | Part of the message was not analyzed because a limit was exceeded | medium |
 
 The keyword, shortener and extension lists are plain-text files in `phishing_checker/data/`.
@@ -63,7 +53,6 @@ For each message the report contains:
 
 - **Result**: `indicators found (N hard, N medium, N soft)`, `clean - no indicators found`, or `not analyzed`.
 - **Indicators** grouped by level, each with the URL, domain, IP or file name it refers to.
-- **Notes** about the analysis, not the message: missing API keys, API quotas, the time limit for external checks. Notes never make a message unclean.
 - **Artifacts**, always listed: subject, `From` and `Reply-To` with their domains, sending server IP, SPF/DKIM/DMARC results, all links, link domains, IP addresses in links, and attachment names.
 - **Exceeded limits**, with the flag that raises each one.
 
@@ -76,7 +65,7 @@ Everything taken from an email is made safe to read: URLs, domains and IPs are d
 A complete example report for the three sample messages (`sample.eml`, `sample_clean.eml` and the multilingual `sample_multilang.eml`) is in [`examples/example_report.pdf`](examples/example_report.pdf) and [`examples/example_report.txt`](examples/example_report.txt). It was generated with:
 
 ```bash
-phishing-check sample.eml sample_clean.eml sample_multilang.eml --offline --pdf --output examples/example_report
+phishing-check sample.eml sample_clean.eml sample_multilang.eml --pdf --output examples/example_report
 ```
 
 Example (`sample.eml`):
@@ -122,12 +111,12 @@ pip install --require-hashes -r requirements.lock   # pinned dependencies
 pip install --no-deps .                              # the phishing-check command
 
 phishing-check sample.eml                  # one file
-phishing-check ./emails --offline          # a folder, local checks only
+phishing-check ./emails                    # a folder
 phishing-check ./emails --pdf              # text and PDF report
 phishing-check ./emails --output report    # report.txt instead of a dated name
 ```
 
-Optional API keys: `export VT_API_KEY=...` and `export ABUSEIPDB_API_KEY=...`. The free VirusTotal key allows 4 requests per minute: by default only the 4 most suspicious domains per run are looked up, and `--vt-wait` checks all of them, pausing between requests. `phishing-check --help` lists every option, including the limits on files, file size, links and MIME parts.
+`phishing-check --help` lists every option, including the limits on files, file size, links and MIME parts.
 
 ## Development
 

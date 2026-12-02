@@ -1,6 +1,5 @@
 import re
 from email import policy
-from email.header import decode_header
 from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -11,25 +10,6 @@ from bs4 import BeautifulSoup
 from phishing_checker.auth_checks import parse_auth_results
 from phishing_checker.domain_utils import normalize_ip
 from phishing_checker.limits import DEFAULT_LIMITS, AnalysisLimits, limit_exceeded
-
-# Decode RFC 2047 encoded headers like Subject, From, Reply-To when they contain encoded words.
-def decode_header_value(value: str) -> str:
-    if not value:
-        return ""
-    try:
-        decoded_parts = decode_header(value)
-        result = []
-        for part, encoding in decoded_parts:
-            if isinstance(part, bytes):
-                if encoding:
-                    result.append(part.decode(encoding, errors="replace"))
-                else:
-                    result.append(part.decode("utf-8", errors="replace"))
-            else:
-                result.append(str(part))
-        return "".join(result)
-    except Exception:
-        return value
 
 # Decode one MIME part: the declared charset first, then UTF-8. When neither fits (the charset is
 # missing or wrong), the encoding is detected from the bytes, so a Russian, Hebrew or Arabic text in
@@ -55,7 +35,7 @@ def decode_mime_part(part: Any) -> str:
         return str(detected)
     return payload.decode("latin-1")  # maps every byte, never fails
 
-# Normalize text by removing repeated whitespace and empty lines so the resulting body is easier to analyze.
+# Strip every line and drop empty lines.
 def normalize_text(text: str) -> str:
     if not text:
         return ""
@@ -72,7 +52,7 @@ def normalize_url(url: str) -> str:
 def extract_urls(text: str) -> list[str]:
     url_pattern = r"https?://[^\s<>()]+|www\.[^\s<>()]+"
     urls = re.findall(url_pattern, text, flags=re.IGNORECASE)
-    return [normalize_url(url.rstrip(".,;:)")) for url in urls]
+    return [normalize_url(url.rstrip(".,;:")) for url in urls]
 
 # Tags whose attribute sends the reader somewhere when clicked, submitted or loaded as a page.
 # Images are left out: they load automatically and mostly come from shared CDNs.
@@ -163,13 +143,10 @@ def _limited_text(part: Any, number: int, limits: AnalysisLimits, exceeded: list
 # all parts: URLs written as text ("text_urls"), and the HTML links, link texts, forms and
 # password fields.
 def extract_body(
-    message: Any,
-    limits: AnalysisLimits = DEFAULT_LIMITS,
-    exceeded: list[dict[str, Any]] | None = None,
-    parts: list[Any] | None = None,
+    parts: list[Any],
+    limits: AnalysisLimits,
+    exceeded: list[dict[str, Any]],
 ) -> tuple[str, dict[str, Any]]:
-    exceeded = [] if exceeded is None else exceeded
-    parts = collect_parts(message, limits, exceeded) if parts is None else parts
     texts: list[str] = []
     found: dict[str, Any] = {"text_urls": [], "links": [], "anchors": [], "forms": [], "password_field": False}
 
@@ -195,9 +172,9 @@ def extract_body(
     return "\n".join(text for text in texts if text), found
 
 # Gather attachment names from the analyzed MIME parts.
-def extract_attachments(message: Any, parts: list[Any] | None = None) -> list[str]:
+def extract_attachments(parts: list[Any]) -> list[str]:
     attachments: list[str] = []
-    for part in message.walk() if parts is None else parts:
+    for part in parts:
         filename = part.get_filename()
         if filename:
             attachments.append(filename)
@@ -236,26 +213,25 @@ def parse_email(raw_email: str | bytes, limits: AnalysisLimits = DEFAULT_LIMITS)
         raw_email = raw_email.encode("utf-8", errors="surrogateescape")
     message = BytesParser(policy=policy.default).parsebytes(raw_email)
 
+    # policy.default already decodes RFC 2047 encoded words in headers; decoding them again
+    # would turn a literal "=?utf-8?b?...?=" into text the mail client never shows.
     from_headers = message.get_all("From") or []
-    from_value = decode_header_value(from_headers[0]) if from_headers else ""
-    reply_to = decode_header_value(message.get("Reply-To", ""))
-    subject = decode_header_value(message.get("Subject", ""))
-    date_value = message.get("Date", "")
+    from_value = str(from_headers[0]) if from_headers else ""
+    reply_to = str(message.get("Reply-To", ""))
+    subject = str(message.get("Subject", ""))
 
-    try:
-        if date_value:
+    # ISO 8601 when the Date header can be parsed, otherwise the header as written.
+    date_value = str(message.get("Date", "")).strip()
+    parsed_date = None
+    if date_value:
+        try:
             parsed_date = parsedate_to_datetime(date_value).isoformat()
-        else:
-            parsed_date = None
-    except (TypeError, ValueError, IndexError):
-        parsed_date = date_value or None
-
-    if parsed_date is None and date_value:
-        parsed_date = date_value.strip()
+        except (TypeError, ValueError, IndexError):
+            parsed_date = date_value
 
     exceeded: list[dict[str, Any]] = []
     parts = collect_parts(message, limits, exceeded)
-    body_text, found = extract_body(message, limits, exceeded, parts)
+    body_text, found = extract_body(parts, limits, exceeded)
     urls = list(dict.fromkeys(found["text_urls"] + found["links"]))
     if len(urls) > limits.max_urls:
         exceeded.append(limit_exceeded(
@@ -270,7 +246,7 @@ def parse_email(raw_email: str | bytes, limits: AnalysisLimits = DEFAULT_LIMITS)
             detail="link texts",
         ))
         anchors = anchors[:limits.max_urls]
-    attachments = extract_attachments(message, parts)
+    attachments = extract_attachments(parts)
     auth = parse_auth_results(message)
 
     parsed = {

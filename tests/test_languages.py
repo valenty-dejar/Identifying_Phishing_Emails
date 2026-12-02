@@ -70,7 +70,7 @@ def test_a_new_language_needs_only_a_phrase_list():
 
 def test_urgency_indicator_is_reported_per_language():
     body = "Urgent! Срочно! דחוף! عاجل"
-    medium = analyze_email({"from": "a@b.example", **PASSING_AUTH, "body_text": body}, external_checks=False)["signal_summary"]["medium"]
+    medium = analyze_email({"from": "a@b.example", **PASSING_AUTH, "body_text": body})["signal_summary"]["medium"]
 
     assert medium == [
         "Urgency keywords found (en): Urgent",
@@ -144,7 +144,6 @@ def test_hebrew_and_arabic_side_by_side_are_shaped_separately():
 def test_multilingual_pdf_renders():
     result = analyze_email(
         {"from": "בנק <a@b.example>", "subject": "דחוף / عاجل", "body_text": "Срочно! Терміново! דחוף 24 שעות. عاجل ٢٤"},
-        external_checks=False,
     )
 
     assert render_pdf_report(result).startswith(b"%PDF-")
