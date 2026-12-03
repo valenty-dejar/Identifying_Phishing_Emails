@@ -1,6 +1,6 @@
 import pytest
 
-from conftest import PASSING_AUTH
+from conftest import PASSING_AUTH, lines_for
 from phishing_checker.analysis import analyze_email
 from phishing_checker.config import URGENCY_KEYWORDS
 from phishing_checker.content_checks import analyze_attachments
@@ -70,9 +70,9 @@ def test_a_new_language_needs_only_a_phrase_list():
 
 def test_urgency_indicator_is_reported_per_language():
     body = "Urgent! Срочно! דחוף! عاجل"
-    medium = analyze_email({"from": "a@b.example", **PASSING_AUTH, "body_text": body})["signal_summary"]["medium"]
+    result = analyze_email({"from": "a@b.example", **PASSING_AUTH, "body_text": body})
 
-    assert medium == [
+    assert lines_for(result, "T1684") == [
         "Urgency keywords found (en): Urgent",
         "Urgency keywords found (ru): Срочно",
         "Urgency keywords found (he): דחוף",
@@ -102,13 +102,13 @@ def test_body_without_declared_charset_is_detected(text, encoding):
 def test_direction_marks_in_hebrew_names_are_hidden_characters_not_overrides():
     findings = analyze_attachments([f"חשבונית{RLM}.pdf"])
 
-    assert [level for level, _, _ in findings] == ["medium"]
+    assert [technique for technique, _, _ in findings] == ["T1036"]
 
 
-def test_direction_override_in_a_name_is_hard():
+def test_direction_override_in_a_name_is_reported():
     findings = analyze_attachments([f"photo{RLO}gpj.exe"])
 
-    assert [level for level, _, _ in findings] == ["hard"]
+    assert [technique for technique, _, _ in findings] == ["T1036.002"]
 
 
 # --- PDF layout of Hebrew and Arabic ---

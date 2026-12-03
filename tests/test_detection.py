@@ -1,7 +1,7 @@
 import struct
 from email.message import EmailMessage
 
-from conftest import PASSING_AUTH, all_lines
+from conftest import PASSING_AUTH, all_lines, lines_for
 from phishing_checker.analysis import analyze_email
 from phishing_checker.config import REQUEST_PHRASES, URGENCY_KEYWORDS
 from phishing_checker.content_checks import content_mismatch, content_type_of
@@ -184,17 +184,17 @@ def test_content_types_are_recognized_from_the_first_bytes():
     assert content_type_of(b"plain text") == ""
 
 
-def test_program_named_as_a_document_is_hard():
-    lines = analyze_raw(message(attachments=[("invoice.pdf", windows_program())]))["signal_summary"]["hard"]
+def test_program_named_as_a_document_is_reported():
+    result = analyze_raw(message(attachments=[("invoice.pdf", windows_program())]))
 
-    assert 'Attachment named as .pdf contains a Windows program (.exe): "invoice.pdf"' in lines
+    assert lines_for(result, "T1036.008") == ['Attachment named as .pdf contains a Windows program (.exe): "invoice.pdf"']
 
 
-def test_other_content_mismatch_is_medium():
+def test_other_content_mismatch_is_reported():
     assert content_mismatch("invoice.pdf", "zip") == (
-        "medium", "Attachment named as .pdf contains a ZIP archive (.zip, .docx, .xlsx...)", '"invoice.pdf"'
+        "T1036.008", "Attachment named as .pdf contains a ZIP archive (.zip, .docx, .xlsx...)", '"invoice.pdf"'
     )
-    assert content_mismatch("note", "html") == ("medium", "Attachment without an extension contains an HTML page", '"note"')
+    assert content_mismatch("note", "html") == ("T1036.008", "Attachment without an extension contains an HTML page", '"note"')
 
 
 def test_matching_content_is_not_reported():
@@ -202,3 +202,17 @@ def test_matching_content_is_not_reported():
     assert content_mismatch("old.xls", "doc") is None
     assert content_mismatch("photo.JPEG", "jpg") is None
     assert content_mismatch("notes.txt", "") is None
+
+
+# --- ATT&CK techniques ---
+
+def test_every_technique_used_in_the_code_has_a_name():
+    import re
+
+    from conftest import PROJECT_ROOT
+    from phishing_checker.techniques import TECHNIQUES
+
+    source = "".join(path.read_text(encoding="utf-8") for path in (PROJECT_ROOT / "phishing_checker").glob("*.py"))
+    used = set(re.findall(r'"(T1\d{3}(?:\.\d{3})?)"', source))
+
+    assert used and used <= set(TECHNIQUES)

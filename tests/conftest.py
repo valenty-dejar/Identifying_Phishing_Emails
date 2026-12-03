@@ -29,6 +29,11 @@ def email_with_urls(*urls):
     return {"from": "news@shop.example", **PASSING_AUTH, "urls": list(urls)}
 
 
-# Every indicator line of an analysis result, in severity order.
+# Every indicator line of an analysis result, in the order found.
 def all_lines(result):
-    return [line for level in ("hard", "medium", "soft") for line in result["signal_summary"].get(level, [])]
+    return list(result["signal_summary"])
+
+
+# Indicator lines that match one ATT&CK technique.
+def lines_for(result, technique):
+    return [line for line, signal in zip(result["signal_summary"], result["signals"]) if signal["technique"] == technique]

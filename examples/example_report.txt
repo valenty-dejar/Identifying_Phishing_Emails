@@ -5,8 +5,8 @@ With indicators: 2
 Clean: 1
 
 Emails with indicators:
-- sample.eml (4 hard, 2 medium, 1 soft)
-- sample_multilang.eml (5 hard, 7 medium, 2 soft)
+- sample.eml (7 indicators: T1566.002, T1684, T1684.001, T1684.002)
+- sample_multilang.eml (14 indicators: T1566.002, T1583.001, T1598, T1684, T1684.001, T1684.002)
 
 Clean emails:
 - sample_clean.eml
@@ -14,19 +14,16 @@ Clean emails:
 Detailed results:
 - File: sample.eml
   Received at: 2026-11-16T10:25:00+00:00
-  Result: indicators found (4 hard, 2 medium, 1 soft)
+  Result: indicators found (7)
 
   Indicators:
-  Hard:
-  - SPF failed
-  - DMARC failed
-  - From and Reply-To domains do not match
-  - URL points to a raw IP address: hxxp://10[.]0[.]0[.]1/login
-  Medium:
-  - Urgency keywords found (en): URGENT, locked, immediately
-  - Request for payment, data or a call found (en): Verify your identity
-  Soft:
-  - DKIM result: none
+  - T1566.002 Spearphishing Link | Link check: URL points to a raw IP address: hxxp://10[.]0[.]0[.]1/login
+  - T1684 Social Engineering | Urgency phrases: Urgency keywords found (en): URGENT, locked, immediately
+  - T1684 Social Engineering | Request phrases: Request for payment, data or a call found (en): Verify your identity
+  - T1684.001 Impersonation | Reply-To: From and Reply-To domains do not match
+  - T1684.002 Email Spoofing | Sender authentication: SPF failed
+  - T1684.002 Email Spoofing | Sender authentication: DKIM result: none
+  - T1684.002 Email Spoofing | Sender authentication: DMARC failed
 
   Artifacts:
   Subject: Urgent action required
@@ -63,26 +60,23 @@ Detailed results:
 
 - File: sample_multilang.eml
   Received at: 2026-11-24T08:40:00+00:00
-  Result: indicators found (5 hard, 7 medium, 2 soft)
+  Result: indicators found (14)
 
   Indicators:
-  Hard:
-  - DMARC failed
-  - From and Reply-To domains do not match
-  - URL hides the IP address 192[.]168[.]1[.]1 in a numeric notation: hxxp://3232235777/login
-  - URL imitates the sender domain secure-bank[.]example: hxxps://secure-bank[.]example[.]login-check[.]example/verify
-  - Email asks for a password in an HTML form
-  Medium:
-  - SPF result: softfail
-  - Email contains an HTML form that submits data to: hxxps://collect[.]example/post
-  - Urgency keywords found (he): דחוף, חשבונך נחסם, לאמת את פרטיך, תוך 24 שעות
-  - Urgency keywords found (ar): عاجل, تأكيد حسابك, خلال ٢٤ ساعة
-  - Urgency keywords found (ru): Срочно, заблокирована
-  - Urgency keywords found (uk): Терміново, заблоковано
-  - Urgency keywords found (en): Urgent, verify now, locked
-  Soft:
-  - DKIM result: none
-  - URL points to a different domain than the sender: hxxps://collect[.]example/post
+  - T1566.002 Spearphishing Link | Link check: URL hides the IP address 192[.]168[.]1[.]1 in a numeric notation: hxxp://3232235777/login
+  - T1566.002 Spearphishing Link | Link check: URL points to a different domain than the sender: hxxps://collect[.]example/post
+  - T1583.001 Acquire Infrastructure: Domains | Link check: URL imitates the sender domain secure-bank[.]example: hxxps://secure-bank[.]example[.]login-check[.]example/verify
+  - T1598 Phishing for Information | HTML form: Email asks for a password in an HTML form
+  - T1598 Phishing for Information | HTML form: Email contains an HTML form that submits data to: hxxps://collect[.]example/post
+  - T1684 Social Engineering | Urgency phrases: Urgency keywords found (he): דחוף, חשבונך נחסם, לאמת את פרטיך, תוך 24 שעות
+  - T1684 Social Engineering | Urgency phrases: Urgency keywords found (ar): عاجل, تأكيد حسابك, خلال ٢٤ ساعة
+  - T1684 Social Engineering | Urgency phrases: Urgency keywords found (ru): Срочно, заблокирована
+  - T1684 Social Engineering | Urgency phrases: Urgency keywords found (uk): Терміново, заблоковано
+  - T1684 Social Engineering | Urgency phrases: Urgency keywords found (en): Urgent, verify now, locked
+  - T1684.001 Impersonation | Reply-To: From and Reply-To domains do not match
+  - T1684.002 Email Spoofing | Sender authentication: SPF result: softfail
+  - T1684.002 Email Spoofing | Sender authentication: DKIM result: none
+  - T1684.002 Email Spoofing | Sender authentication: DMARC failed
 
   Artifacts:
   Subject: חשבונך ננעל / تم تعليق حسابك

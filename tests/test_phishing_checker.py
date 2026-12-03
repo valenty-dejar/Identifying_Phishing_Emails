@@ -1,6 +1,6 @@
 import pytest
 
-from conftest import PASSING_AUTH, PROJECT_ROOT, all_lines
+from conftest import PASSING_AUTH, PROJECT_ROOT, all_lines, lines_for
 from phishing_checker.cli import collect_email_files
 from phishing_checker.auth_checks import parse_authentication_results
 from phishing_checker.config import SHORT_URL_HOSTS
@@ -54,13 +54,13 @@ def test_collect_email_files_from_directory(tmp_path):
     assert [path.name for path in collected] == ["one.eml", "three.eml"]
 
 
-def _signal(level: str, message: str, indicator: str = "") -> dict:
-    return {"level": level, "message": message, "indicator": indicator, "kind": "text"}
+def _signal(technique: str, check: str, message: str, indicator: str = "") -> dict:
+    return {"technique": technique, "check": check, "message": message, "indicator": indicator, "kind": "text"}
 
 
 def test_render_batch_report():
     result = [
-        {"file": "one.eml", "status": "indicators", "signals": [_signal("hard", "SPF failed")]},
+        {"file": "one.eml", "status": "indicators", "signals": [_signal("T1684.002", "Sender authentication", "SPF failed")]},
         {"file": "two.eml", "status": "clean", "signals": []},
         {"file": "three.eml", "status": "error", "error": "broken"},
     ]
@@ -71,14 +71,14 @@ def test_render_batch_report():
     assert "With indicators: 1" in report
     assert "Clean: 1" in report
     assert "Not analyzed: 1" in report
-    assert "Emails with indicators:\n- one.eml (1 hard, 0 medium, 0 soft)" in report
+    assert "Emails with indicators:\n- one.eml (1 indicator: T1684.002)" in report
     assert "Clean emails:\n- two.eml" in report
     assert "Not analyzed:\n- three.eml" in report
     assert "phishing:" not in report.lower()
     assert "suspicious" not in report.lower()
 
 
-def test_analyze_email_uses_hard_medium_soft_classification():
+def test_analyze_email_marks_each_indicator_with_a_technique():
     email_data = {
         "from": "security@bank.example",
         "reply_to": "support@bank.example",
@@ -93,24 +93,25 @@ def test_analyze_email_uses_hard_medium_soft_classification():
     result = analyze_email(email_data)
 
     assert result["status"] == "indicators"
-    assert result["signal_summary"]["hard"] == ["SPF failed"]
-    assert any("Urgency keywords" in item for item in result["signal_summary"]["medium"])
-    assert any("different domain" in item for item in result["signal_summary"]["soft"])
+    assert lines_for(result, "T1684.002") == ["SPF failed"]
+    assert any("Urgency keywords" in item for item in lines_for(result, "T1684"))
+    assert any("different domain" in item for item in lines_for(result, "T1566.002"))
+    assert {signal["check"] for signal in result["signals"]} == {"Sender authentication", "Link check", "Urgency phrases"}
 
 
-def test_any_indicator_level_means_not_clean_and_there_is_no_verdict():
-    soft_only = {"from": "a@bank.example", "urls": ["https://site-x.com/"], **PASSING_AUTH}
+def test_any_indicator_means_not_clean_and_there_is_no_verdict():
+    one_link = {"from": "a@bank.example", "urls": ["https://site-x.com/"], **PASSING_AUTH}
     nothing = {"from": "a@bank.example", **PASSING_AUTH}
 
-    soft_result = analyze_email(soft_only)
+    link_result = analyze_email(one_link)
     clean_result = analyze_email(nothing)
 
-    assert soft_result["signal_summary"]["soft"]
-    assert soft_result["status"] == "indicators"
+    assert all_lines(link_result)
+    assert link_result["status"] == "indicators"
     assert clean_result["status"] == "clean"
-    assert "verdict" not in soft_result
-    assert "reasons" not in soft_result
-    assert "total_score" not in soft_result
+    assert "verdict" not in link_result
+    assert "reasons" not in link_result
+    assert "total_score" not in link_result
 
 
 BENIGN_EMAIL = """From: Alice <alice@gmail.com>
@@ -122,13 +123,11 @@ See you at noon.
 """
 
 
-def test_benign_email_without_auth_headers_has_only_a_soft_indicator():
+def test_benign_email_without_auth_headers_has_only_the_missing_results_indicator():
     result = analyze_email(parse_email(BENIGN_EMAIL))
 
     assert result["status"] == "indicators"
-    assert result["signal_summary"]["hard"] == []
-    assert result["signal_summary"]["medium"] == []
-    assert result["signal_summary"]["soft"] == ["No SPF/DKIM/DMARC results in headers"]
+    assert all_lines(result) == ["No SPF/DKIM/DMARC results in headers"]
 
 
 def test_sample_clean_eml_is_clean():
@@ -138,14 +137,12 @@ def test_sample_clean_eml_is_clean():
     assert all_lines(result) == []
 
 
-def test_sample_eml_has_hard_indicators_for_real_reasons():
+def test_sample_eml_indicators_match_their_techniques():
     result = analyze_email(parse_email((PROJECT_ROOT / "sample.eml").read_text(encoding="utf-8")))
 
-    hard = result["signal_summary"]["hard"]
     assert result["status"] == "indicators"
-    assert "SPF failed" in hard
-    assert "DMARC failed" in hard
-    assert "From and Reply-To domains do not match" in hard
+    assert {"SPF failed", "DMARC failed"} <= set(lines_for(result, "T1684.002"))
+    assert lines_for(result, "T1684.001") == ["From and Reply-To domains do not match"]
 
 
 def test_parse_authentication_results_header():
@@ -211,7 +208,7 @@ hello
     result = analyze_email(parsed)
 
     assert parsed["spf"] == "softfail"
-    assert "SPF result: softfail" in result["signal_summary"]["medium"]
+    assert "SPF result: softfail" in lines_for(result, "T1684.002")
 
 
 def test_auth_pass_produces_no_auth_signals():
@@ -255,28 +252,28 @@ def test_registered_domain_handles_multi_label_suffixes():
 
 
 @pytest.mark.parametrize(
-    "url, expected_level",
+    "url, expected_technique",
     [
-        ("https://paypal.com.evil.ru/login", "hard"),
-        ("https://www.paypa1.com/login", "hard"),
-        ("http://10.0.0.1/login", "hard"),
-        ("http://[2001:db8::1]/login", "hard"),
-        ("javascript:alert(1)", "hard"),
-        ("data:text/html;base64,PHNjcmlwdD4=", "hard"),
-        ("https://bit.ly/abc", "medium"),
-        ("ftp://files.example.net/a.zip", "medium"),
-        ("https://paypal-secure-login.ru/", "medium"),
-        ("https://cdn.example.net/logo", "soft"),
+        ("https://paypal.com.evil.ru/login", "T1583.001"),
+        ("https://www.paypa1.com/login", "T1583.001"),
+        ("http://10.0.0.1/login", "T1566.002"),
+        ("http://[2001:db8::1]/login", "T1566.002"),
+        ("javascript:alert(1)", "T1566.002"),
+        ("data:text/html;base64,PHNjcmlwdD4=", "T1566.002"),
+        ("https://bit.ly/abc", "T1566.002"),
+        ("ftp://files.example.net/a.zip", "T1566.002"),
+        ("https://paypal-secure-login.ru/", "T1583.001"),
+        ("https://cdn.example.net/logo", "T1566.002"),
         ("https://www.paypal.com/signin", None),
         ("https://help.paypal.com/", None),
         ("mailto:support@paypal.com", None),
         ("#top", None),
     ],
 )
-def test_classify_url(url, expected_level):
+def test_classify_url(url, expected_technique):
     signal = classify_url(url, "paypal.com")
 
-    assert (signal[0] if signal else None) == expected_level
+    assert (signal[0] if signal else None) == expected_technique
 
 
 def test_sender_subdomain_links_to_parent_domain_are_trusted():
@@ -284,7 +281,7 @@ def test_sender_subdomain_links_to_parent_domain_are_trusted():
 
 
 def test_attacker_github_io_is_not_victim_github_io():
-    assert classify_url("https://attacker.github.io/", "victim.github.io")[0] == "soft"
+    assert classify_url("https://attacker.github.io/", "victim.github.io")[1] == "URL points to a different domain than the sender"
 
 
 def test_schemeless_www_links_are_normalized_and_checked():
@@ -297,7 +294,7 @@ Go to www.paypal.com.evil.ru/login now
     result = analyze_email(parsed)
 
     assert "http://www.paypal.com.evil.ru/login" in parsed["urls"]
-    assert any("imitates the sender domain" in item for item in result["signal_summary"]["hard"])
+    assert any("imitates the sender domain" in item for item in lines_for(result, "T1583.001"))
 
 
 def test_render_report_includes_file_and_received_at():
@@ -306,8 +303,9 @@ def test_render_report_includes_file_and_received_at():
         "received_at": "2024-11-15T12:30:00+00:00",
         "status": "indicators",
         "signals": [
-            _signal("hard", "SPF failed"),
-            _signal("medium", "Urgency keywords found", "urgent"),
+            _signal("T1684.002", "Sender authentication", "SPF failed"),
+            _signal("T1684", "Urgency phrases", "Urgency keywords found", "urgent"),
+            _signal("", "Analysis limit", "Analysis incomplete: Links limit exceeded"),
         ],
     }
 
@@ -315,12 +313,17 @@ def test_render_report_includes_file_and_received_at():
 
     assert "File: sample.eml" in report
     assert "Received at: 2024-11-15T12:30:00+00:00" in report
-    assert "Result: indicators found (1 hard, 1 medium, 0 soft)" in report
-    assert "Hard:\n- SPF failed\nMedium:\n- Urgency keywords found: urgent\nSoft:\n- None" in report
+    assert "Result: indicators found (3)" in report
+    assert (
+        "Indicators:\n"
+        "- T1684 Social Engineering | Urgency phrases: Urgency keywords found: urgent\n"
+        "- T1684.002 Email Spoofing | Sender authentication: SPF failed\n"
+        "- No technique | Analysis limit: Analysis incomplete: Links limit exceeded"
+    ) in report
 
 
 def test_report_has_no_verdict_risk_level_or_score():
-    result = {"file": "sample.eml", "status": "indicators", "signals": [_signal("hard", "SPF failed")]}
+    result = {"file": "sample.eml", "status": "indicators", "signals": [_signal("T1684.002", "Sender authentication", "SPF failed")]}
 
     report = render_report(result)
 

@@ -63,7 +63,7 @@ def error_result(path: str, message: str, limits_exceeded=None) -> dict:
         "received_at": None,
         "status": "error",
         "error": message,
-        "signal_summary": {"hard": [], "medium": [], "soft": []},
+        "signal_summary": [],
         "signals": [],
         "artifacts": {},
         "limits_exceeded": list(limits_exceeded or []),

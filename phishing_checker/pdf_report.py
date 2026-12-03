@@ -5,7 +5,6 @@ import unicodedata
 from datetime import datetime
 from importlib.resources import as_file, files
 
-from phishing_checker.analysis import INDICATOR_LEVELS
 from phishing_checker.report import batch_view, message_view
 
 # DejaVu Sans 2.37 (https://github.com/dejavu-fonts/dejavu-fonts), license in fonts/DejaVu-LICENSE.txt.
@@ -62,10 +61,11 @@ def _install_bidi_number_fix() -> None:
     line_break.TextLine._numbers_follow_rtl = True
 
 
+# Number of indicators and the techniques they match, for the summary table.
 def _counts(view: dict) -> list[str]:
     if view["status"] == "error":
-        return ["–", "–", "–"]
-    return [str(len(view["indicators"][level])) for level in INDICATOR_LEVELS]
+        return ["–", "–"]
+    return [str(len(view["indicators"])), ", ".join(view["techniques"]) or "–"]
 
 
 def _short_status(view: dict) -> str:
@@ -223,10 +223,9 @@ def _message(doc: _Document, view: dict) -> None:
         doc.text("None: every check passed, the message is clean.")
         doc.space(1)
     else:
-        rows = [["Indicator", "Level"]]
-        for level in INDICATOR_LEVELS:
-            rows += [[item, level.upper()] for item in view["indicators"][level]]
-        doc.table(rows, col_widths=(WIDTH - 18, 18), muted_column=1, muted_bold=False)
+        rows = [["Technique", "Check", "Indicator"]]
+        rows += [[item["technique"], item["check"], item["text"]] for item in view["indicators"]]
+        doc.table(rows, col_widths=(50, 36, WIDTH - 86), muted_column=0, muted_bold=False)
 
     if view["artifacts"]:
         doc.label("Artifacts")
@@ -263,9 +262,9 @@ def render_pdf_batch_report(
     doc.title(summary)
 
     doc.heading("Summary")
-    rows = [["File", "Result", "Hard", "Medium", "Soft"]]
+    rows = [["File", "Result", "Indicators", "Techniques"]]
     rows += [[message["file"], _short_status(message), *_counts(message)] for message in view["messages"]]
-    doc.table(rows, col_widths=(WIDTH - 84, 39, 15, 15, 15))
+    doc.table(rows, col_widths=(56, 30, 18, WIDTH - 104))
 
     if view["run_limits"]:
         doc.label("Limits exceeded for this run")

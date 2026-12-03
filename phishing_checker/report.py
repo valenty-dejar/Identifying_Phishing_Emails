@@ -2,7 +2,7 @@ import unicodedata
 
 from phishing_checker.defang import defang_domain, format_indicator
 from phishing_checker.limits import describe_limit
-from phishing_checker.analysis import INDICATOR_LEVELS
+from phishing_checker.techniques import technique_label
 
 # Longest value (URL, file name, header) shown in a report; analysis always uses the full value.
 MAX_VALUE_LENGTH = 300
@@ -58,27 +58,37 @@ def _signal_text(signal: dict) -> str:
     return text
 
 
-# Sanitized lines per level ("hard", "medium", "soft"), rendered from the raw "signals".
-def _summary(result: dict) -> dict:
-    signals = result.get("signals") or []
-    return {
-        level: [_signal_text(signal) for signal in signals if signal.get("level") == level]
-        for level in INDICATOR_LEVELS
-    }
+# Indicators sorted by ATT&CK technique, those without a technique last:
+# [{"technique": "T1566.002 Spearphishing Link", "check": "Link check", "text": "URL points to..."}, ...].
+def _indicators(result: dict) -> list:
+    signals = sorted(result.get("signals") or [], key=lambda signal: (not signal.get("technique"), signal.get("technique", "")))
+    return [
+        {"technique": technique_label(signal.get("technique", "")), "check": signal.get("check", ""), "text": _signal_text(signal)}
+        for signal in signals
+    ]
 
 
-def _counts_text(summary: dict) -> str:
-    return ", ".join(f"{len(summary[level])} {level}" for level in INDICATOR_LEVELS)
+# ATT&CK techniques the indicators of a message match, sorted: ["T1566.002", "T1684.002"].
+def _techniques(result: dict) -> list:
+    return sorted({signal["technique"] for signal in result.get("signals") or [] if signal.get("technique")})
 
 
-# "indicators found (1 hard, 0 medium, 2 soft)", "clean - no indicators found" or "not analyzed".
-def _status_text(result: dict, summary: dict) -> str:
+# "3 indicators: T1566.002, T1684.002" for the list of messages in a report for several files.
+def _counts_text(result: dict) -> str:
+    count = len(result.get("signals") or [])
+    text = f"{count} indicator" + ("" if count == 1 else "s")
+    techniques = _techniques(result)
+    return f"{text}: {', '.join(techniques)}" if techniques else text
+
+
+# "indicators found (3)", "clean - no indicators found" or "not analyzed".
+def _status_text(result: dict) -> str:
     status = result.get("status")
     if status == "error":
         return "not analyzed"
     if status == "clean":
         return "clean - no indicators found"
-    return f"indicators found ({_counts_text(summary)})"
+    return f"indicators found ({len(result.get('signals') or [])})"
 
 
 # Artifacts as (title, value) pairs: a string for single values, a list for listed ones.
@@ -115,16 +125,16 @@ def _artifact_entries(artifacts: dict) -> list:
 # What a report shows for one message, every value already sanitized and defanged.
 # Shared by the text and PDF reports, so both always show the same content.
 def message_view(result: dict) -> dict:
-    summary = _summary(result)
     return {
         "file": sanitize(result.get("file", "unknown")),
         "received_at": sanitize(result.get("received_at") or "unknown"),
         "status": result.get("status"),
-        "status_text": _status_text(result, summary),
-        "counts_text": _counts_text(summary),
+        "status_text": _status_text(result),
+        "counts_text": _counts_text(result),
         "error": sanitize(result["error"]) if result.get("error") else "",
         "limits": [sanitize(describe_limit(record), limit=None) for record in result.get("limits_exceeded") or []],
-        "indicators": summary,
+        "indicators": _indicators(result),
+        "techniques": _techniques(result),
         "artifacts": _artifact_entries(result.get("artifacts") or {}),
     }
 
@@ -184,9 +194,7 @@ def _message_lines(view: dict) -> list:
     if view["status"] == "clean":
         lines.append("- None: every check passed, the message is clean.")
     else:
-        for level in INDICATOR_LEVELS:
-            lines.append(f"{level.capitalize()}:")
-            lines.extend(f"- {item}" for item in view["indicators"][level] or ["None"])
+        lines.extend(f"- {item['technique']} | {item['check']}: {item['text']}" for item in view["indicators"])
 
     artifact_lines = _artifact_lines(view["artifacts"])
     if artifact_lines:

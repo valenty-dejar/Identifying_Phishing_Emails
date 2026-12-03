@@ -3,7 +3,7 @@ import time
 import pytest
 
 import phishing_checker.cli as main
-from conftest import PASSING_AUTH, all_lines
+from conftest import PASSING_AUTH, all_lines, lines_for
 from phishing_checker.auth_checks import parse_authentication_results
 from phishing_checker.limits import AnalysisLimits, describe_limit
 from phishing_checker.parser import parse_email
@@ -142,7 +142,7 @@ def test_large_text_part_is_cut_reported_and_never_clean():
     assert parsed["urls"] == []
     assert _limit(result, "max_text_part_size")["detail"] == "part 1 (text/plain)"
     assert result["status"] == "indicators"
-    assert "Analysis incomplete: Text part size limit exceeded" in result["signal_summary"]["medium"]
+    assert "Analysis incomplete: Text part size limit exceeded" in lines_for(result, "")
 
 
 def test_link_limit_is_reported_and_never_clean():
@@ -167,7 +167,7 @@ def test_overlong_url_is_not_analyzed_but_flagged():
     result = analyze_email(email, limits=AnalysisLimits(max_url_length=50))
 
     assert not any("raw IP" in line for line in all_lines(result))
-    assert any(item.startswith("Abnormally long URL was not analyzed") for item in result["signal_summary"]["medium"])
+    assert any(item.startswith("Abnormally long URL was not analyzed") for item in lines_for(result, "T1566.002"))
     assert _limit(result, "max_url_length")["action"] == "1 link(s) longer than the limit were not analyzed"
 
 

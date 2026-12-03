@@ -32,35 +32,50 @@ def normalize_attachment_name(name: str) -> str:
     return normalized.strip().rstrip(" .").strip()
 
 
-# "hard" for files that run code, "medium" for containers and web pages, None otherwise.
-def extension_level(name: str) -> str | None:
-    lower_name = normalize_attachment_name(name).lower()
-    if any(lower_name.endswith(ext) for ext in RISKY_EXTENSIONS):
-        return "hard"
-    if any(lower_name.endswith(ext) for ext in SUSPICIOUS_EXTENSIONS):
-        return "medium"
-    return None
+# Web pages: an attachment that can carry a phishing page or smuggle a file past filters.
+_HTML_EXTENSIONS = {".html", ".htm", ".shtml", ".xhtml"}
+# Extensions a file pretends to have before its real one: "invoice.pdf.exe".
+_DECOY_EXTENSIONS = {
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".rtf", ".csv", ".odt",
+    ".jpg", ".jpeg", ".png", ".gif", ".mp3", ".mp4", ".zip", ".rar", ".html", ".htm",
+}
 
 
-# Attachments with a flagged extension: [(level, name), ...].
-def find_risky_attachments(attachments: list[str]) -> list[tuple[str, str]]:
+def _matched_extension(name: str, extensions: set[str]) -> str:
+    return next((ext for ext in extensions if name.endswith(ext)), "")
+
+
+# Attachments with a flagged extension: [(technique, message, visible name), ...].
+def find_risky_attachments(attachments: list[str]) -> list[tuple[str, str, str]]:
     found = []
-    for file_name in attachments:
-        level = extension_level(file_name)
-        if level:
-            found.append((level, file_name))
+    for name in attachments:
+        lower_name = normalize_attachment_name(name).lower()
+        shown = visible_name(name)
+        risky = _matched_extension(lower_name, RISKY_EXTENSIONS)
+        if risky:
+            found.append(("T1566.001", "Attachment type that runs code", shown))
+            if _matched_extension(lower_name[: -len(risky)], _DECOY_EXTENSIONS):
+                found.append(("T1036.007", "Attachment has a double extension", shown))
+            continue
+        suspicious = _matched_extension(lower_name, SUSPICIOUS_EXTENSIONS)
+        if suspicious in _HTML_EXTENSIONS:
+            found.append(("T1027.006", "Attachment is a web page", shown))
+        elif suspicious == ".svg":
+            found.append(("T1027.017", "Attachment is an SVG image, which can contain a script", shown))
+        elif suspicious:
+            found.append(("T1566.001", "Attachment type often used in phishing", shown))
     return found
 
 
-# Per-attachment findings: (severity, message, visible name).
+# Per-attachment name findings: (technique, message, visible name).
 def analyze_attachments(attachments: list[str]) -> list[tuple[str, str, str]]:
     findings: list[tuple[str, str, str]] = []
     for name in attachments:
         shown = visible_name(name)
         if any(char in DIRECTION_OVERRIDE_CHARS for char in name):
-            findings.append(("hard", "Attachment name uses text-direction override characters", shown))
+            findings.append(("T1036.002", "Attachment name uses text-direction override characters", shown))
         elif normalize_attachment_name(name) != name:
-            findings.append(("medium", "Attachment name contains hidden or trailing characters", shown))
+            findings.append(("T1036", "Attachment name contains hidden or trailing characters", shown))
     return findings
 
 
@@ -131,9 +146,6 @@ CONTENT_LABELS = {
     "svg": "an SVG image",
 }
 
-PROGRAM_TYPES = {"exe", "elf"}
-
-
 # "MZ" alone could start a text file: a Windows program also has "PE\0\0" where the 4 bytes at offset 0x3C point.
 def _has_pe_header(data: bytes) -> bool:
     if len(data) < 0x40:
@@ -157,8 +169,7 @@ def content_type_of(data: bytes) -> str:
     return ""
 
 
-# Attachment whose extension does not match its content: (severity, message, visible name) or None.
-# A program under another extension is "hard", any other mismatch "medium".
+# Attachment whose extension does not match its content: (technique, message, visible name) or None.
 def content_mismatch(name: str, file_type: str) -> tuple[str, str, str] | None:
     if not file_type:
         return None
@@ -167,5 +178,4 @@ def content_mismatch(name: str, file_type: str) -> tuple[str, str, str] | None:
     if extension in SAME_CONTENT_EXTENSIONS[file_type]:
         return None
     named = f"named as .{extension}" if extension else "without an extension"
-    level = "hard" if file_type in PROGRAM_TYPES else "medium"
-    return level, f"Attachment {named} contains {CONTENT_LABELS[file_type]}", visible_name(name)
+    return "T1036.008", f"Attachment {named} contains {CONTENT_LABELS[file_type]}", visible_name(name)

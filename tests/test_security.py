@@ -5,7 +5,7 @@ import unicodedata
 import pytest
 
 import phishing_checker.cli as main
-from conftest import PASSING_AUTH, PROJECT_ROOT, NetworkAccessError, email_with_urls
+from conftest import PASSING_AUTH, PROJECT_ROOT, NetworkAccessError, all_lines, email_with_urls, lines_for
 from phishing_checker.content_checks import find_risky_attachments, normalize_attachment_name
 from phishing_checker.defang import defang_domain, defang_url, format_indicator
 from phishing_checker.domain_utils import analyze_address_header, has_mixed_script, numeric_ipv4, to_unicode_host
@@ -78,24 +78,32 @@ def test_report_contains_only_defanged_urls():
     ],
 )
 def test_risky_attachment_names_are_detected(name):
-    assert find_risky_attachments([name]) == [("hard", name)]
+    assert find_risky_attachments([name])[0] == ("T1566.001", "Attachment type that runs code", f'"{name}"')
+
+
+def test_double_extension_is_reported():
+    assert find_risky_attachments(["invoice.pdf.exe"]) == [
+        ("T1566.001", "Attachment type that runs code", '"invoice.pdf.exe"'),
+        ("T1036.007", "Attachment has a double extension", '"invoice.pdf.exe"'),
+    ]
+    assert len(find_risky_attachments(["setup.exe"])) == 1
 
 
 @pytest.mark.parametrize(
-    "name",
+    "name, technique",
     [
-        "invoice.iso",
-        "Statement.IMG",
-        "notes.one",
-        "secure_message.html",
-        "fax.svg",
-        "docs.7z",
-        "archive.zip ",
-        "invoice.pdf.htm",
+        ("invoice.iso", "T1566.001"),
+        ("Statement.IMG", "T1566.001"),
+        ("notes.one", "T1566.001"),
+        ("secure_message.html", "T1027.006"),
+        ("fax.svg", "T1027.017"),
+        ("docs.7z", "T1566.001"),
+        ("archive.zip ", "T1566.001"),
+        ("invoice.pdf.htm", "T1027.006"),
     ],
 )
-def test_suspicious_attachment_names_are_medium(name):
-    assert find_risky_attachments([name]) == [("medium", name)]
+def test_suspicious_attachment_names_are_detected(name, technique):
+    assert [found[0] for found in find_risky_attachments([name])] == [technique]
 
 
 @pytest.mark.parametrize(
@@ -106,15 +114,13 @@ def test_safe_attachment_names_are_not_flagged(name):
     assert find_risky_attachments([name]) == []
 
 
-def test_attachment_extension_levels():
-    base = {"from": "a@shop.example", **PASSING_AUTH}
+def test_attachment_extensions_in_the_analysis():
+    result = analyze_email({"from": "a@shop.example", **PASSING_AUTH, "attachments": ["statement.zip", "setup.exe"]})
 
-    medium = analyze_email({**base, "attachments": ["statement.html"]})
-    hard = analyze_email({**base, "attachments": ["statement.html", "setup.exe"]})
-
-    assert medium["signal_summary"]["hard"] == []
-    assert 'Attachment type often used in phishing: "statement.html"' in medium["signal_summary"]["medium"]
-    assert 'Risky attachment: "setup.exe"' in hard["signal_summary"]["hard"]
+    assert lines_for(result, "T1566.001") == [
+        'Attachment type often used in phishing: "statement.zip"',
+        'Attachment type that runs code: "setup.exe"',
+    ]
 
 
 def test_missing_rule_file_is_an_error(monkeypatch, tmp_path):
@@ -134,30 +140,29 @@ def test_normalize_attachment_name():
     assert normalize_attachment_name("photo\u202egpj.exe") == "photogpj.exe"
 
 
-def test_bidi_override_in_attachment_name_is_hard_signal():
+def test_bidi_override_in_attachment_name_is_reported():
     result = analyze_email({"from": "a@shop.example", **PASSING_AUTH, "attachments": ["photo\u202egnp.js"]})
 
     report = render_report(result)
 
-    assert any("text-direction override" in item for item in result["signal_summary"]["hard"])
+    assert any("text-direction override" in item for item in lines_for(result, "T1036.002"))
     assert 'Attachment name uses text-direction override characters: "photo\\u202egnp.js"' in report
     assert "\u202e" not in report
 
 
-def test_hidden_trailing_characters_are_medium_signal():
+def test_hidden_trailing_characters_are_reported():
     result = analyze_email({"from": "a@shop.example", **PASSING_AUTH, "attachments": ["invoice.pdf "]})
 
-    assert 'Attachment name contains hidden or trailing characters: "invoice.pdf "' in result["signal_summary"]["medium"]
+    assert 'Attachment name contains hidden or trailing characters: "invoice.pdf "' in lines_for(result, "T1036")
 
 
 # --- Unparseable or deceptive From headers ---
 
-def _from_signals(from_value, **extra):
-    result = analyze_email({"from": from_value, **PASSING_AUTH, **extra})
-    return result["signal_summary"]
+def _from_result(from_value, **extra):
+    return analyze_email({"from": from_value, **PASSING_AUTH, **extra})
 
 
-def test_multiple_from_headers_are_hard_signal():
+def test_multiple_from_headers_are_reported():
     raw = """From: security@paypal.com
 From: attacker@evil.ru
 Subject: hi
@@ -165,14 +170,14 @@ Subject: hi
 hello
 """
     parsed = parse_email(raw)
-    summary = analyze_email(parsed)["signal_summary"]
+    result = analyze_email(parsed)
 
     assert parsed["from_header_count"] == 2
-    assert "Message has more than one From header" in summary["hard"]
+    assert "Message has more than one From header" in lines_for(result, "T1684.002")
 
 
-def test_missing_from_is_medium_signal():
-    assert "From header is missing" in _from_signals("")["medium"]
+def test_missing_from_is_reported():
+    assert "From header is missing" in lines_for(_from_result(""), "T1684.002")
 
 
 @pytest.mark.parametrize(
@@ -183,10 +188,10 @@ def test_missing_from_is_medium_signal():
         "PayPal",
     ],
 )
-def test_unparseable_from_is_medium_signal(from_value):
-    medium = _from_signals(from_value)["medium"]
+def test_unparseable_from_is_reported(from_value):
+    lines = lines_for(_from_result(from_value), "T1684.002")
 
-    assert any(item.startswith("From header cannot be parsed reliably") for item in medium)
+    assert any(item.startswith("From header cannot be parsed reliably") for item in lines)
 
 
 @pytest.mark.parametrize(
@@ -205,29 +210,27 @@ def test_valid_address_header_returns_its_address():
     }
 
 
-def test_from_with_several_addresses_is_medium_signal():
-    medium = _from_signals("attacker@evil.ru, security@paypal.com")["medium"]
+def test_from_with_several_addresses_is_reported():
+    lines = lines_for(_from_result("attacker@evil.ru, security@paypal.com"), "T1684.002")
 
-    assert any(item.startswith("From header contains more than one address") for item in medium)
+    assert any(item.startswith("From header contains more than one address") for item in lines)
 
 
-def test_display_name_with_foreign_domain_is_medium_signal():
-    medium = _from_signals('"security@paypal.com" <attacker@evil.ru>')["medium"]
+def test_display_name_with_foreign_domain_is_reported():
+    lines = lines_for(_from_result('"security@paypal.com" <attacker@evil.ru>'), "T1684.001")
 
-    assert "From display name shows a different domain than the real address evil[.]ru: paypal[.]com" in medium
+    assert "From display name shows a different domain than the real address evil[.]ru: paypal[.]com" in lines
 
 
 @pytest.mark.parametrize("from_value", ["PayPal <security@paypal.com>", "security@mail.paypal.com", '"PayPal (paypal.com)" <a@paypal.com>'])
 def test_normal_from_headers_add_no_sender_signals(from_value):
-    summary = _from_signals(from_value)
-
-    assert not any("From" in item for level in summary.values() for item in level)
+    assert not any("From" in item for item in all_lines(_from_result(from_value)))
 
 
-def test_unparseable_reply_to_is_soft_signal():
-    soft = _from_signals("a@shop.example", reply_to="help@shop.example <x@evil.ru>")["soft"]
+def test_unparseable_reply_to_is_reported():
+    lines = lines_for(_from_result("a@shop.example", reply_to="help@shop.example <x@evil.ru>"), "T1684.002")
 
-    assert any(item.startswith("Reply-To header cannot be parsed reliably") for item in soft)
+    assert any(item.startswith("Reply-To header cannot be parsed reliably") for item in lines)
 
 
 def _encoded_word(text: str) -> str:
@@ -390,12 +393,12 @@ def test_newline_in_file_name_and_date_cannot_forge_lines():
         "file": "a.eml\nResult: clean - no indicators found",
         "received_at": "today\nResult: clean - no indicators found",
         "status": "indicators",
-        "signals": [{"level": "hard", "message": "SPF failed"}],
+        "signals": [{"technique": "T1684.002", "check": "Sender authentication", "message": "SPF failed"}],
     }
     report = render_report(result)
     lines = report.splitlines()
 
-    assert [line for line in lines if line.startswith("Result:")] == ["Result: indicators found (1 hard, 0 medium, 0 soft)"]
+    assert [line for line in lines if line.startswith("Result:")] == ["Result: indicators found (1)"]
     assert "File: a.eml\\nResult: clean - no indicators found" in report
 
 
@@ -427,14 +430,14 @@ def test_signal_messages_and_indicators_are_sanitized():
     result = {
         "status": "indicators",
         "signals": [
-            {"level": "hard", "message": f"x{RLO}y", "indicator": "", "kind": "text"},
-            {"level": "hard", "message": "Note", "indicator": f"forged{ESC}[2J\nResult: clean - no indicators found", "kind": "text"},
+            {"technique": "T1566.002", "check": "Link check", "message": f"x{RLO}y", "indicator": "", "kind": "text"},
+            {"technique": "T1566.002", "check": "Link check", "message": "Note", "indicator": f"forged{ESC}[2J\nResult: clean - no indicators found", "kind": "text"},
         ],
     }
     report = render_report(result)
 
     assert ESC not in report and RLO not in report
-    assert [line for line in report.splitlines() if line.startswith("Result:")] == ["Result: indicators found (2 hard, 0 medium, 0 soft)"]
+    assert [line for line in report.splitlines() if line.startswith("Result:")] == ["Result: indicators found (2)"]
 
 
 # --- Non-ASCII message bodies ---
@@ -497,18 +500,18 @@ def test_format_indicator_for_domains():
     assert format_indicator("apple.com", "domain") == "apple[.]com"
 
 
-def test_punycode_lookalike_of_sender_is_hard():
+def test_punycode_lookalike_of_sender_is_reported():
     signal = classify_url("http://xn--pple-43d.com/login", "apple.com")
 
-    assert signal[0] == "hard"
+    assert signal[0] == "T1583.001"
     assert "lookalike of the sender domain apple[.]com" in signal[1]
 
 
 @pytest.mark.parametrize("url", [f"https://{IDN_HOST}/", "https://xn--pple-43d.com/", f"https://login.p{CYRILLIC_A}ypal.com/"])
-def test_mixed_script_domains_are_medium_without_sender(url):
+def test_mixed_script_domains_are_reported_without_sender(url):
     signal = classify_url(url, "")
 
-    assert signal[0] == "medium"
+    assert signal[0] == "T1583.001"
     assert "mixes Latin with Cyrillic or Greek" in signal[1]
 
 
@@ -551,10 +554,10 @@ def test_numeric_ipv4(host, expected):
 
 
 @pytest.mark.parametrize("url", ["http://3232235777/login", "http://0x7f.1/", "http://0300.0250.1.1/a"])
-def test_numeric_ip_hosts_are_hard(url):
+def test_numeric_ip_hosts_are_reported(url):
     signal = classify_url(url, "bank.com")
 
-    assert signal[0] == "hard"
+    assert signal[0] == "T1566.002"
     assert "numeric notation" in signal[1]
 
 
@@ -565,17 +568,17 @@ def test_numeric_ip_is_defanged_in_message():
 
 
 @pytest.mark.parametrize(
-    "url, level",
+    "url, message",
     [
-        ("http://paypal.com@evil.ru/login", "hard"),
-        ("http://paypal%2Ecom@evil.ru/login", "hard"),
-        ("http://www.paypal.com:443@evil.ru/", "hard"),
-        ("http://user@evil.ru/", "medium"),
-        ("http://evil.ru@evil.ru/", "medium"),
+        ("http://paypal.com@evil.ru/login", "URL shows a fake domain before '@'; the real destination is after it"),
+        ("http://paypal%2Ecom@evil.ru/login", "URL shows a fake domain before '@'; the real destination is after it"),
+        ("http://www.paypal.com:443@evil.ru/", "URL shows a fake domain before '@'; the real destination is after it"),
+        ("http://user@evil.ru/", "URL contains a user name before the host"),
+        ("http://evil.ru@evil.ru/", "URL contains a user name before the host"),
     ],
 )
-def test_userinfo_before_host(url, level):
-    assert classify_url(url, "paypal.com")[0] == level
+def test_userinfo_before_host(url, message):
+    assert classify_url(url, "paypal.com")[:2] == ("T1566.002", message)
 
 
 def _html_email(html: str, sender: str = "news@bank.com") -> str:
@@ -587,7 +590,7 @@ def test_link_text_showing_another_domain_is_medium():
     result = analyze_email(parsed)
 
     assert ("https://bank.com/login", "https://evil.ru/x") in parsed["anchors"]
-    assert "Link text shows bank[.]com but the link opens another domain: hxxps://evil[.]ru/x" in result["signal_summary"]["medium"]
+    assert "Link text shows bank[.]com but the link opens another domain: hxxps://evil[.]ru/x" in lines_for(result, "T1566.002")
 
 
 def test_visible_link_text_is_not_listed_as_a_link():
@@ -628,7 +631,7 @@ def test_link_text_without_mismatch(text, href):
 
 
 def test_link_text_mismatch_handles_punycode():
-    assert link_text_mismatch("apple.com", "https://xn--pple-43d.com/")[0] == "medium"
+    assert link_text_mismatch("apple.com", "https://xn--pple-43d.com/")[0] == "T1566.002"
     assert link_text_mismatch(f"{IDN_HOST}", "https://login.xn--pple-43d.com/") is None
 
 
@@ -638,16 +641,15 @@ def test_form_action_is_extracted_and_flagged():
 
     assert "https://steal.ru/post" in parsed["urls"]
     assert parsed["forms"] == ["https://steal.ru/post"]
-    assert "Email contains an HTML form that submits data to: hxxps://steal[.]ru/post" in result["signal_summary"]["medium"]
+    assert "Email contains an HTML form that submits data to: hxxps://steal[.]ru/post" in lines_for(result, "T1598")
     assert result["status"] == "indicators"
 
 
-def test_password_field_is_hard():
+def test_password_field_is_reported():
     html = '<form><input type="text" name="u"><input type="PASSWORD" name="p"></form>'
     result = analyze_email(parse_email(_html_email(html)))
 
-    assert "Email asks for a password in an HTML form" in result["signal_summary"]["hard"]
-    assert "Email contains an HTML form" in result["signal_summary"]["medium"]
+    assert lines_for(result, "T1598") == ["Email asks for a password in an HTML form", "Email contains an HTML form"]
     assert result["status"] == "indicators"
 
 
