@@ -17,13 +17,13 @@ Detailed results:
   Result: indicators found (7)
 
   Indicators:
-  - T1566.002 Spearphishing Link | Link check: URL points to a raw IP address: hxxp://10[.]0[.]0[.]1/login
-  - T1684 Social Engineering | Urgency phrases: Urgency keywords found (en): URGENT, locked, immediately
-  - T1684 Social Engineering | Request phrases: Request for payment, data or a call found (en): Verify your identity
-  - T1684.001 Impersonation | Reply-To: From and Reply-To domains do not match
-  - T1684.002 Email Spoofing | Sender authentication: SPF failed
-  - T1684.002 Email Spoofing | Sender authentication: DKIM result: none
-  - T1684.002 Email Spoofing | Sender authentication: DMARC failed
+  - URL points to a raw IP address: hxxp://10[.]0[.]0[.]1/login | T1566.002 Spearphishing Link
+  - Urgency keywords found (en): URGENT, locked, immediately | T1684 Social Engineering
+  - Request for payment, data or a call found (en): Verify your identity | T1684 Social Engineering
+  - From and Reply-To domains do not match | T1684.001 Impersonation
+  - SPF failed | T1684.002 Email Spoofing
+  - DKIM result: none | T1684.002 Email Spoofing
+  - DMARC failed | T1684.002 Email Spoofing
 
   Artifacts:
   Subject: Urgent action required
@@ -63,20 +63,20 @@ Detailed results:
   Result: indicators found (14)
 
   Indicators:
-  - T1566.002 Spearphishing Link | Link check: URL hides the IP address 192[.]168[.]1[.]1 in a numeric notation: hxxp://3232235777/login
-  - T1566.002 Spearphishing Link | Link check: URL points to a different domain than the sender: hxxps://collect[.]example/post
-  - T1583.001 Acquire Infrastructure: Domains | Link check: URL imitates the sender domain secure-bank[.]example: hxxps://secure-bank[.]example[.]login-check[.]example/verify
-  - T1598 Phishing for Information | HTML form: Email asks for a password in an HTML form
-  - T1598 Phishing for Information | HTML form: Email contains an HTML form that submits data to: hxxps://collect[.]example/post
-  - T1684 Social Engineering | Urgency phrases: Urgency keywords found (he): דחוף, חשבונך נחסם, לאמת את פרטיך, תוך 24 שעות
-  - T1684 Social Engineering | Urgency phrases: Urgency keywords found (ar): عاجل, تأكيد حسابك, خلال ٢٤ ساعة
-  - T1684 Social Engineering | Urgency phrases: Urgency keywords found (ru): Срочно, заблокирована
-  - T1684 Social Engineering | Urgency phrases: Urgency keywords found (uk): Терміново, заблоковано
-  - T1684 Social Engineering | Urgency phrases: Urgency keywords found (en): Urgent, verify now, locked
-  - T1684.001 Impersonation | Reply-To: From and Reply-To domains do not match
-  - T1684.002 Email Spoofing | Sender authentication: SPF result: softfail
-  - T1684.002 Email Spoofing | Sender authentication: DKIM result: none
-  - T1684.002 Email Spoofing | Sender authentication: DMARC failed
+  - URL hides the IP address 192[.]168[.]1[.]1 in a numeric notation: hxxp://3232235777/login | T1566.002 Spearphishing Link
+  - URL points to a different domain than the sender: hxxps://collect[.]example/post | T1566.002 Spearphishing Link
+  - URL imitates the sender domain secure-bank[.]example: hxxps://secure-bank[.]example[.]login-check[.]example/verify | T1583.001 Acquire Infrastructure: Domains
+  - Email asks for a password in an HTML form | T1598 Phishing for Information
+  - Email contains an HTML form that submits data to: hxxps://collect[.]example/post | T1598 Phishing for Information
+  - Urgency keywords found (he): דחוף, חשבונך נחסם, לאמת את פרטיך, תוך 24 שעות | T1684 Social Engineering
+  - Urgency keywords found (ar): عاجل, تأكيد حسابك, خلال ٢٤ ساعة | T1684 Social Engineering
+  - Urgency keywords found (ru): Срочно, заблокирована | T1684 Social Engineering
+  - Urgency keywords found (uk): Терміново, заблоковано | T1684 Social Engineering
+  - Urgency keywords found (en): Urgent, verify now, locked | T1684 Social Engineering
+  - From and Reply-To domains do not match | T1684.001 Impersonation
+  - SPF result: softfail | T1684.002 Email Spoofing
+  - DKIM result: none | T1684.002 Email Spoofing
+  - DMARC failed | T1684.002 Email Spoofing
 
   Artifacts:
   Subject: חשבונך ננעל / تم تعليق حسابك

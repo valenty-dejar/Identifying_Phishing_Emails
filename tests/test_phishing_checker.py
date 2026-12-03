@@ -54,13 +54,13 @@ def test_collect_email_files_from_directory(tmp_path):
     assert [path.name for path in collected] == ["one.eml", "three.eml"]
 
 
-def _signal(technique: str, check: str, message: str, indicator: str = "") -> dict:
-    return {"technique": technique, "check": check, "message": message, "indicator": indicator, "kind": "text"}
+def _signal(technique: str, message: str, indicator: str = "") -> dict:
+    return {"technique": technique, "message": message, "indicator": indicator, "kind": "text"}
 
 
 def test_render_batch_report():
     result = [
-        {"file": "one.eml", "status": "indicators", "signals": [_signal("T1684.002", "Sender authentication", "SPF failed")]},
+        {"file": "one.eml", "status": "indicators", "signals": [_signal("T1684.002", "SPF failed")]},
         {"file": "two.eml", "status": "clean", "signals": []},
         {"file": "three.eml", "status": "error", "error": "broken"},
     ]
@@ -96,7 +96,6 @@ def test_analyze_email_marks_each_indicator_with_a_technique():
     assert lines_for(result, "T1684.002") == ["SPF failed"]
     assert any("Urgency keywords" in item for item in lines_for(result, "T1684"))
     assert any("different domain" in item for item in lines_for(result, "T1566.002"))
-    assert {signal["check"] for signal in result["signals"]} == {"Sender authentication", "Link check", "Urgency phrases"}
 
 
 def test_any_indicator_means_not_clean_and_there_is_no_verdict():
@@ -303,9 +302,9 @@ def test_render_report_includes_file_and_received_at():
         "received_at": "2024-11-15T12:30:00+00:00",
         "status": "indicators",
         "signals": [
-            _signal("T1684.002", "Sender authentication", "SPF failed"),
-            _signal("T1684", "Urgency phrases", "Urgency keywords found", "urgent"),
-            _signal("", "Analysis limit", "Analysis incomplete: Links limit exceeded"),
+            _signal("T1684.002", "SPF failed"),
+            _signal("T1684", "Urgency keywords found", "urgent"),
+            _signal("", "Analysis incomplete: Links limit exceeded"),
         ],
     }
 
@@ -316,14 +315,14 @@ def test_render_report_includes_file_and_received_at():
     assert "Result: indicators found (3)" in report
     assert (
         "Indicators:\n"
-        "- T1684 Social Engineering | Urgency phrases: Urgency keywords found: urgent\n"
-        "- T1684.002 Email Spoofing | Sender authentication: SPF failed\n"
-        "- No technique | Analysis limit: Analysis incomplete: Links limit exceeded"
+        "- Urgency keywords found: urgent | T1684 Social Engineering\n"
+        "- SPF failed | T1684.002 Email Spoofing\n"
+        "- Analysis incomplete: Links limit exceeded | No technique"
     ) in report
 
 
 def test_report_has_no_verdict_risk_level_or_score():
-    result = {"file": "sample.eml", "status": "indicators", "signals": [_signal("T1684.002", "Sender authentication", "SPF failed")]}
+    result = {"file": "sample.eml", "status": "indicators", "signals": [_signal("T1684.002", "SPF failed")]}
 
     report = render_report(result)
 

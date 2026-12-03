@@ -223,9 +223,9 @@ def _message(doc: _Document, view: dict) -> None:
         doc.text("None: every check passed, the message is clean.")
         doc.space(1)
     else:
-        rows = [["Technique", "Check", "Indicator"]]
-        rows += [[item["technique"], item["check"], item["text"]] for item in view["indicators"]]
-        doc.table(rows, col_widths=(50, 36, WIDTH - 86), muted_column=0, muted_bold=False)
+        rows = [["Indicator", "Technique"]]
+        rows += [[item["text"], item["technique"]] for item in view["indicators"]]
+        doc.table(rows, col_widths=(WIDTH - 48, 48), muted_column=1, muted_bold=False)
 
     if view["artifacts"]:
         doc.label("Artifacts")

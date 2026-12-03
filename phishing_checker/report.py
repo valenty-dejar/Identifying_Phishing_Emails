@@ -59,11 +59,11 @@ def _signal_text(signal: dict) -> str:
 
 
 # Indicators sorted by ATT&CK technique, those without a technique last:
-# [{"technique": "T1566.002 Spearphishing Link", "check": "Link check", "text": "URL points to..."}, ...].
+# [{"technique": "T1566.002 Spearphishing Link", "text": "URL points to..."}, ...].
 def _indicators(result: dict) -> list:
     signals = sorted(result.get("signals") or [], key=lambda signal: (not signal.get("technique"), signal.get("technique", "")))
     return [
-        {"technique": technique_label(signal.get("technique", "")), "check": signal.get("check", ""), "text": _signal_text(signal)}
+        {"technique": technique_label(signal.get("technique", "")), "text": _signal_text(signal)}
         for signal in signals
     ]
 
@@ -194,7 +194,7 @@ def _message_lines(view: dict) -> list:
     if view["status"] == "clean":
         lines.append("- None: every check passed, the message is clean.")
     else:
-        lines.extend(f"- {item['technique']} | {item['check']}: {item['text']}" for item in view["indicators"])
+        lines.extend(f"- {item['text']} | {item['technique']}" for item in view["indicators"])
 
     artifact_lines = _artifact_lines(view["artifacts"])
     if artifact_lines:

@@ -76,8 +76,8 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
     signal_summary: list[str] = []
     exceeded: list[dict[str, Any]] = list(email_data.get("limits_exceeded", []))
 
-    # technique: the ATT&CK technique the indicator matches ("" for none); check: the check that found it.
-    def add_signal(technique: str, check: str, message: str, indicator: str = "", kind: str = "text") -> None:
+    # technique: the ATT&CK technique the indicator matches ("" for none).
+    def add_signal(technique: str, message: str, indicator: str = "", kind: str = "text") -> None:
         # The indicator stays raw in result["signals"]; signal_summary shows it defanged.
         shown = format_indicator(indicator, kind)
         line = f"{message}: {shown}" if shown else message
@@ -85,53 +85,52 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
             return
         signal_summary.append(line)
         signals.append({
-            "technique": technique, "check": check, "message": message, "indicator": indicator, "kind": kind,
+            "technique": technique, "message": message, "indicator": indicator, "kind": kind,
         })
 
     # Authentication verdicts recorded by the receiving server (Authentication-Results).
     auth = {method: str(email_data.get(method) or "missing").lower() for method in AUTH_METHODS}
     if all(result == "missing" for result in auth.values()):
         # Common for saved samples; it is a gap in evidence, not evidence of phishing.
-        add_signal("T1684.002", "Sender authentication", "No SPF/DKIM/DMARC results in headers")
+        add_signal("T1684.002", "No SPF/DKIM/DMARC results in headers")
     else:
         for method, result in auth.items():
             if result != "pass":
-                add_signal("T1684.002", "Sender authentication", _auth_message(method, result))
+                add_signal("T1684.002", _auth_message(method, result))
 
     # Sender header checks. A From header that cannot be parsed must raise a signal.
     from_value = str(email_data.get("from") or "")
     if int(email_data.get("from_header_count", 1) or 0) > 1:
-        add_signal("T1684.002", "Sender headers", "Message has more than one From header")
+        add_signal("T1684.002", "Message has more than one From header")
 
     if not from_value.strip():
-        add_signal("T1684.002", "Sender headers", "From header is missing")
+        add_signal("T1684.002", "From header is missing")
     else:
         sender = analyze_address_header(from_value)
         if sender["malformed"]:
-            add_signal("T1684.002", "Sender headers", "From header cannot be parsed reliably", visible_name(from_value))
+            add_signal("T1684.002", "From header cannot be parsed reliably", visible_name(from_value))
         elif len(sender["addresses"]) > 1:
-            add_signal("T1684.002", "Sender headers", "From header contains more than one address", visible_name(from_value))
+            add_signal("T1684.002", "From header contains more than one address", visible_name(from_value))
         else:
             display_name, real_domain = sender["addresses"][0]
             for foreign in display_name_foreign_domains(display_name, real_domain):
                 add_signal(
                     "T1684.001",
-                    "Display name",
                     f"From display name shows a different domain than the real address {defang_domain(real_domain)}",
                     foreign,
                     "domain",
                 )
             for brand in display_name_brands(display_name, real_domain):
-                add_signal("T1684.001", "Display name", f"From display name shows the brand '{brand}' but the address is on {defang_domain(real_domain)}")
+                add_signal("T1684.001", f"From display name shows the brand '{brand}' but the address is on {defang_domain(real_domain)}")
         if any(unicodedata.category(char) in ("Cf", "Cc") for char in from_value):
-            add_signal("T1027.018", "Sender headers", "From header contains invisible characters (shown as escapes in the From artifact)")
+            add_signal("T1027.018", "From header contains invisible characters (shown as escapes in the From artifact)")
 
     reply_to_value = str(email_data.get("reply_to") or "")
     if reply_to_value.strip() and analyze_address_header(reply_to_value)["malformed"]:
-        add_signal("T1684.002", "Sender headers", "Reply-To header cannot be parsed reliably", visible_name(reply_to_value))
+        add_signal("T1684.002", "Reply-To header cannot be parsed reliably", visible_name(reply_to_value))
 
     if check_reply_to_mismatch(from_value, reply_to_value):
-        add_signal("T1684.001", "Reply-To", "From and Reply-To domains do not match")
+        add_signal("T1684.001", "From and Reply-To domains do not match")
 
     # URL checks. Over-long URLs are not parsed.
     sender_domain = extract_domain(from_value)
@@ -139,15 +138,15 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
     for url in email_data.get("urls", []):
         if len(url) > limits.max_url_length:
             long_urls += 1
-            add_signal("T1566.002", "Link check", "Abnormally long URL was not analyzed", url, "url")
+            add_signal("T1566.002", "Abnormally long URL was not analyzed", url, "url")
             continue
         url_signal = classify_url(url, sender_domain)
         if url_signal:
             technique, message, indicator = url_signal
-            add_signal(technique, "Link check", message, indicator, "url")
+            add_signal(technique, message, indicator, "url")
         target = redirect_target(url)
         if target:
-            add_signal("T1566.002", "Redirect", f"URL forwards through {defang_domain(web_host(url))} to another address", target, "url")
+            add_signal("T1566.002", f"URL forwards through {defang_domain(web_host(url))} to another address", target, "url")
     # Link text that shows one domain while the link opens another.
     for text, href in email_data.get("anchors", []):
         if len(href) > limits.max_url_length:
@@ -155,16 +154,16 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
         mismatch = link_text_mismatch(text, href)
         if mismatch:
             technique, message, indicator = mismatch
-            add_signal(technique, "Link text", message, indicator, "url")
+            add_signal(technique, message, indicator, "url")
 
     # Checks for forms and password fields.
     if email_data.get("password_field"):
-        add_signal("T1598", "HTML form", "Email asks for a password in an HTML form")
+        add_signal("T1598", "Email asks for a password in an HTML form")
     for action in email_data.get("forms", []):
         if action:
-            add_signal("T1598", "HTML form", "Email contains an HTML form that submits data to", action, "url")
+            add_signal("T1598", "Email contains an HTML form that submits data to", action, "url")
         else:
-            add_signal("T1598", "HTML form", "Email contains an HTML form")
+            add_signal("T1598", "Email contains an HTML form")
 
     if long_urls:
         exceeded.append(limit_exceeded(
@@ -175,35 +174,35 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
     # Checks for text hidden in HTML styles
     hidden_text = email_data.get("hidden_text", [])
     if hidden_text:
-        add_signal("T1027", "Hidden text", "HTML contains hidden text", " | ".join(hidden_text))
+        add_signal("T1027", "HTML contains hidden text", " | ".join(hidden_text))
 
     # Check whether the message consists of images or a QR code.
     body_text = email_data.get("body_text", "")
     if email_data.get("image_count") and len(re.findall(r"\w+", body_text)) < MIN_TEXT_WORDS:
-        add_signal("T1027", "Images", "Message is mostly images: text or a QR code inside them was not analyzed")
+        add_signal("T1027", "Message is mostly images: text or a QR code inside them was not analyzed")
 
     # Pressure and request phrases are common lures but not malicious by themselves.
     for language, phrases in find_urgency_phrases(body_text).items():
-        add_signal("T1684", "Urgency phrases", f"Urgency keywords found ({language})", ", ".join(phrases))
+        add_signal("T1684", f"Urgency keywords found ({language})", ", ".join(phrases))
     for language, phrases in find_request_phrases(body_text).items():
-        add_signal("T1684", "Request phrases", f"Request for payment, data or a call found ({language})", ", ".join(phrases))
+        add_signal("T1684", f"Request for payment, data or a call found ({language})", ", ".join(phrases))
 
     # Check the attachments: risky file types, hidden characters in the name, and an extension that does not match the content.
     attachments = email_data.get("attachments", [])
     for technique, message, shown_name in find_risky_attachments(attachments):
-        add_signal(technique, "Attachment type", message, shown_name)
+        add_signal(technique, message, shown_name)
     for technique, message, shown_name in analyze_attachments(attachments):
-        add_signal(technique, "Attachment name", message, shown_name)
+        add_signal(technique, message, shown_name)
     for name, file_type in zip(attachments, email_data.get("attachment_types", [])):
         mismatch = content_mismatch(name, file_type)
         if mismatch:
             technique, message, shown_name = mismatch
-            add_signal(technique, "Attachment content", message, shown_name)
+            add_signal(technique, message, shown_name)
 
     # Content that was not analyzed because of a limit can hide anything. Such a message is never reported as clean.
     for record in exceeded:
         if record["limit"] in CONTENT_LIMITS and record["limit"] != "max_url_length":
-            add_signal("", "Analysis limit", f"Analysis incomplete: {record['label']} limit exceeded")
+            add_signal("", f"Analysis incomplete: {record['label']} limit exceeded")
 
     return {
         "status": "indicators" if signals else "clean",

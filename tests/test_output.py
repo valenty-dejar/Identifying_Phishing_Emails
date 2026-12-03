@@ -179,7 +179,7 @@ def test_pdf_renders_hostile_values_without_errors():
     result = {
         "file": "x\u202egpj.exe\n- File: forged.eml",
         "status": "indicators",
-        "signals": [{"technique": "T1566.002", "check": "Link check", "message": "URL points to a raw IP address", "indicator": "http://10.0.0.1/" + "a" * 2000, "kind": "url"}],
+        "signals": [{"technique": "T1566.002", "message": "URL points to a raw IP address", "indicator": "http://10.0.0.1/" + "a" * 2000, "kind": "url"}],
         "artifacts": {"subject": "中文 \x1b[2J", "urls": ["https://例子.中国/"], "attachments": ["a\u202eb"]},
     }
 

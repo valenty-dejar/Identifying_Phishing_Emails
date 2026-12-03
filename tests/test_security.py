@@ -377,7 +377,7 @@ def test_long_values_are_truncated_in_report():
     line = next(line for line in report.splitlines() if "Abnormally long URL" in line)
 
     assert len(line) < 400
-    assert line.endswith(" chars]")
+    assert line.endswith(" chars] | T1566.002 Spearphishing Link")
     assert "data[:]text/html;base64,AAAA" in line
 
 
@@ -393,7 +393,7 @@ def test_newline_in_file_name_and_date_cannot_forge_lines():
         "file": "a.eml\nResult: clean - no indicators found",
         "received_at": "today\nResult: clean - no indicators found",
         "status": "indicators",
-        "signals": [{"technique": "T1684.002", "check": "Sender authentication", "message": "SPF failed"}],
+        "signals": [{"technique": "T1684.002", "message": "SPF failed"}],
     }
     report = render_report(result)
     lines = report.splitlines()
@@ -430,8 +430,8 @@ def test_signal_messages_and_indicators_are_sanitized():
     result = {
         "status": "indicators",
         "signals": [
-            {"technique": "T1566.002", "check": "Link check", "message": f"x{RLO}y", "indicator": "", "kind": "text"},
-            {"technique": "T1566.002", "check": "Link check", "message": "Note", "indicator": f"forged{ESC}[2J\nResult: clean - no indicators found", "kind": "text"},
+            {"technique": "T1566.002", "message": f"x{RLO}y", "indicator": "", "kind": "text"},
+            {"technique": "T1566.002", "message": "Note", "indicator": f"forged{ESC}[2J\nResult: clean - no indicators found", "kind": "text"},
         ],
     }
     report = render_report(result)
