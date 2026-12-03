@@ -89,8 +89,7 @@ def collect_artifacts(email_data: dict[str, Any]) -> dict[str, Any]:
 
 
 # Check the message for phishing indicators: SPF/DKIM/DMARC results, From and Reply-To headers, links and redirects,
-# HTML forms, password fields and hidden text, image-only messages, urgency and request phrases, attachments,
-# and content skipped by a limit.
+# HTML forms, password fields and hidden text, image-only messages, urgency and request phrases, attachments, and content skipped by a limit.
 # The status is "clean" only when no indicator was found, otherwise "indicators".
 def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_LIMITS) -> dict[str, Any]:
     signals: list[dict[str, str]] = []
@@ -119,8 +118,7 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
             if result != "pass":
                 add_signal(AUTH_RESULT_SEVERITY.get(result, "soft"), _auth_message(method, result))
 
-    # Sender header checks. A From header that cannot be parsed must raise a signal:
-    # otherwise every check that depends on the sender domain is silently skipped.
+    # Sender header checks. A From header that cannot be parsed must raise a signal.
     from_value = str(email_data.get("from") or "")
     if int(email_data.get("from_header_count", 1) or 0) > 1:
         add_signal("hard", "Message has more than one From header")
@@ -178,7 +176,7 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
             level, message, indicator = mismatch
             add_signal(level, message, indicator, "url")
 
-    # Forms and password fields: a legitimate email never asks for credentials in its body.
+    # Checks for forms and password fields.
     if email_data.get("password_field"):
         add_signal("hard", "Email asks for a password in an HTML form")
     for action in email_data.get("forms", []):
@@ -193,12 +191,12 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
             f"{long_urls} link(s) longer than the limit were not analyzed",
         ))
 
-    # Text hidden with HTML styles: the reader does not see it, filters do (preview text of newsletters is hidden too).
+    # Checks for text hidden in HTML styles
     hidden_text = email_data.get("hidden_text", [])
     if hidden_text:
         add_signal("soft", "HTML contains hidden text", " | ".join(hidden_text))
 
-    # Text inside images (and QR codes) is not read, so a message that is mostly images cannot be checked.
+    # Check whether the message consists of images or a QR code.
     body_text = email_data.get("body_text", "")
     if email_data.get("image_count") and len(re.findall(r"\w+", body_text)) < MIN_TEXT_WORDS:
         add_signal("medium", "Message is mostly images: text or a QR code inside them was not analyzed")
@@ -209,7 +207,7 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
     for language, phrases in find_request_phrases(body_text).items():
         add_signal("medium", f"Request for payment, data or a call found ({language})", ", ".join(phrases))
 
-    # Attachments: risky file types, names disguised with hidden characters, content that does not match the name.
+    # Check the attachments: risky file types, hidden characters in the name, and an extension that does not match the content.
     attachments = email_data.get("attachments", [])
     for level, name in find_risky_attachments(attachments):
         message = ATTACHMENT_EXTENSION_MESSAGES[level]
@@ -221,7 +219,7 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
         if mismatch:
             add_signal(*mismatch)
 
-    # Content that was not analyzed because of a limit can hide anything: such a message is never reported as clean.
+    # Content that was not analyzed because of a limit can hide anything. Such a message is never reported as clean.
     for record in exceeded:
         if record["limit"] in CONTENT_LIMITS and record["limit"] != "max_url_length":
             add_signal("medium", f"Analysis incomplete: {record['label']} limit exceeded")

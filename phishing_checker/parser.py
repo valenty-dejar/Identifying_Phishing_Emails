@@ -58,7 +58,7 @@ def extract_urls(text: str) -> list[str]:
     return [normalize_url(url.rstrip(".,;:")) for url in urls]
 
 # Tags whose attribute sends the reader somewhere when clicked, submitted or loaded as a page.
-# Images are left out: they load automatically and mostly come from shared CDNs.
+# Images are left out. They load automatically and mostly come from shared CDNs.
 _NAVIGATION_ATTRIBUTES = (("a", "href"), ("area", "href"), ("form", "action"), ("iframe", "src"), ("frame", "src"))
 _REFRESH_URL_RE = re.compile(r"url\s*=\s*['\"]?([^'\"\s>]+)", re.IGNORECASE)
 _PASSWORD_TYPE_RE = re.compile(r"^\s*password\s*$", re.IGNORECASE)
@@ -109,9 +109,9 @@ def _page_text(soup: Any, skip: Any) -> str:
 # - "anchors": (visible text, href) of each link, to compare what is shown with where it goes;
 # - "forms": the action URL of each form ("" when the form has none);
 # - "password_field": whether the HTML asks for a password;
-# - "text_urls": URLs written as plain text outside links. The visible text of a link is not
-#   its destination (the href is), so <a href="https://evil.ru">https://bank.com</a> adds only evil.ru.
-# Relative links are made absolute with <base href> when the page has one.
+# - "text_urls": URLs written as plain text outside links. 
+#   The visible text of a link is not its destination (the href is), so <a href="https://evil.ru">https://bank.com</a> adds only evil.ru.
+#   Relative links are made absolute with <base href> when the page has one.
 def analyze_html(html_content: str) -> dict[str, Any]:
     result: dict[str, Any] = {
         "text": "", "hidden_text": [], "images": 0, "links": [], "anchors": [], "forms": [],
@@ -251,7 +251,7 @@ _BRACKETED_IP_RE = re.compile(r"\[(?:IPv6:)?([0-9A-Fa-f:.]+)\]")
 _CLIENT_IP_RE = re.compile(r"client-ip=([0-9A-Fa-f:.]+)", re.IGNORECASE)
 
 
-# Private, loopback and link-local addresses: a server with one of them is inside the recipient's network.
+# Addresses used only inside a network (10.x, 192.168.x, 127.x...): a server with one of them is an internal server of the recipient.
 _INTERNAL_NETWORKS = tuple(ipaddress.ip_network(network) for network in (
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
     "fc00::/7", "fe80::/10", "::1/128",
@@ -338,18 +338,15 @@ def parse_email(raw_email: str | bytes, limits: AnalysisLimits = DEFAULT_LIMITS)
 
     parsed = {
         "from": from_value,
-        # More than one From header is a known DMARC bypass: filters check one, clients show another.
         "from_header_count": len(from_headers),
         "sender_ip": extract_sender_ip(message),
         "reply_to": reply_to,
         "subject": subject,
         "date": parsed_date,
-        # Text the reader sees; text hidden with HTML styles is kept apart.
         "body_text": body_text,
         "hidden_text": found["hidden_text"],
         "image_count": found["images"],
         "urls": urls,
-        # HTML details: (visible text, href) of links, form targets, password inputs.
         "anchors": anchors,
         "forms": list(dict.fromkeys(found["forms"])),
         "password_field": found["password_field"],

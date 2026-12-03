@@ -24,7 +24,6 @@ def _load_extensions(filename: str) -> set[str]:
 
 
 # Phrases per language from a folder: <folder>/<language code>.txt -> {"en": [...], "ru": [...]}.
-# Every file in the folder is loaded, so adding a language needs no code change.
 def _load_phrases(folder_name: str) -> dict[str, list[str]]:
     folder = DATA_DIR / folder_name
     names = sorted(entry.name for entry in folder.iterdir() if entry.name.endswith(".txt")) if folder.is_dir() else []
