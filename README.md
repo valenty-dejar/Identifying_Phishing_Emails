@@ -28,37 +28,32 @@ Messages in five languages are taken into account: **English, Russian, Ukrainian
 
 ## Checks
 
-| Area | What is checked |
+| Attack technique: how it is used and what it indicates | What is checked and what goes into the report |
 |---|---|
-| Authentication | SPF, DKIM and DMARC results in the topmost `Authentication-Results` header (`Received-SPF` for SPF when it is missing): `fail`, `softfail`, `permerror`, `none`, `neutral`, `temperror`, a missing result, or no results at all |
-| Sender | More than one `From` header |
-| | `From` and `Reply-To` belong to different organizations |
-| | `From` missing, unparseable or with several addresses; `Reply-To` unparseable |
-| | Display name shows another domain (`"security@bank.com" <x@evil.ru>`) |
-| | Display name shows a brand while the address is on another domain (`"PayPal Security" <x@gmail.com>`) |
-| | Invisible characters in `From` (`\u202E`, zero-width characters) |
-| Links | `javascript:`, `data:`, `vbscript:` or `file:` scheme |
-| | Raw IP address, including numeric, hex and octal forms (`http://3232235777/`) |
-| | Fake domain before `@` (`https://bank.com@evil.ru/`) |
-| | Lookalike of the sender domain (`paypa1.com`, punycode `xn--pple-43d.com`) |
-| | Sender domain inside a foreign host (`bank.com.evil.ru`) |
-| | Domain mixing Latin with Cyrillic or Greek letters (`pаypal.com`) |
-| | Sender brand on a foreign domain (`bank-secure-login.ru`) |
-| | URL shortener, unusual scheme, user name before the host, malformed or too long URL |
-| | Redirect to another site (`google.com/url?q=https://evil.ru/`); the address it leads to is checked as well |
-| | Link to another domain than the sender's |
-| HTML | Password field and forms |
-| | Link text shows another domain than the link opens |
-| | Text hidden with styles (`display:none`, `visibility:hidden`, `font-size:0`, `opacity:0`) or the `hidden` attribute |
-| | Message made mostly of images: text or a QR code inside an image cannot be read |
-| Text | Urgency phrases (`urgent`, `срочно`, `терміново`, `דחוף`, `عاجل`…) |
-| | Requests for a payment, a change of bank details, gift cards, a password or card details, or a phone call (`wire transfer`, `смена реквизитов`, `call this number`…) |
-| Attachments | Executable, script, shortcut or macro file (`.exe`, `.js`, `.lnk`, `.docm`…) |
-| | Archive, disk image, web page or OneNote file (`.zip`, `.iso`, `.html`, `.svg`, `.one`…) |
-| | Text-direction override in the name (`photo\u202Egnp.js` shown as `photosj.png`) |
-| | Hidden or trailing characters in the name (`invoice.exe .`) |
-| | Extension that does not match the content (`invoice.pdf` that is really a Windows program or a ZIP archive) |
-| Analysis | Part of the message was not analyzed because a limit was exceeded |
+| **Sender spoofing.** The attacker puts a trusted domain in `From`. Failed sender authentication means the message did not come from that domain. | SPF, DKIM and DMARC results in the topmost `Authentication-Results` header (`Received-SPF` for SPF when it is missing). Every result other than `pass`, and a missing result, is an indicator; all results are listed under `Authentication` in the artifacts. |
+| **Two `From` headers.** The mail filter checks one, the mail client shows the other, so a forged sender passes DMARC. | Number of `From` headers. More than one is an indicator. |
+| **Replies sent to the attacker.** `From` shows the real company, `Reply-To` leads to the attacker's mailbox; common in business email compromise. | Organizations of `From` and `Reply-To`. Different organizations are an indicator; both addresses and their domains are in the artifacts. |
+| **Impersonation in the display name.** The name shows a trusted address or brand while the real address is elsewhere: `"security@bank.com" <x@evil.ru>`, `"PayPal Security" <x@gmail.com>`. | Domains in the display name, and brand names from `data/brands.txt`, compared with the real address. A mismatch is an indicator naming the brand or domain shown. |
+| **Hidden characters in the sender.** Text-direction overrides and zero-width characters make the sender look different from what it is. | Invisible characters in `From`. An indicator; in the `From` artifact they are shown as escapes (`\u202E`). |
+| **Malformed headers.** A `From` or `Reply-To` that parsers read differently hides the real sender. | `From` missing, unparseable or with several addresses; `Reply-To` unparseable. An indicator with the header as written. |
+| **Lookalike domains.** Typosquatting (`paypa1.com`), homographs with Cyrillic or Greek letters (`pаypal.com`) and punycode (`xn--pple-43d.com`) imitate a real domain. | Link domains compared with the sender's domain: similar spelling, punycode in its readable form, Latin mixed with Cyrillic or Greek. An indicator with the URL; punycode domains are shown in both forms. |
+| **A trusted name inside the attacker's domain.** `bank.com.evil.ru` or `bank-secure-login.ru` look like the bank at a glance. | Sender domain or sender brand inside a foreign link domain. An indicator with the URL. |
+| **Hidden link destination.** A raw or numeric IP (`http://3232235777/`), a fake domain before `@` (`https://bank.com@evil.ru/`), a URL shortener or a very long URL hide where the link goes. | Host of every link: IP in any notation, user name before the host, shorteners from `data/short_url_hosts.txt`, length, unusual or malformed URLs. An indicator with the URL. |
+| **Redirects through trusted sites.** A link to `google.com/url?q=https://evil.ru/` passes filters that trust Google and then opens the attacker's site. | The address inside the redirect is extracted and checked like any other link. The redirect is an indicator; the address it leads to is added to the artifacts. Links rewritten by Microsoft Safe Links or Proofpoint are checked by their original address. |
+| **Misleading link text.** The text shows `https://bank.com/login`, the link opens another site. | Domain shown in the link text compared with the domain the link opens. A mismatch is an indicator with the real URL. |
+| **Links to the attacker's site.** Any link to a domain other than the sender's can lead to a phishing page. | Every link domain compared with the sender's organization. An indicator with the URL; all links, link domains and IPs in links are in the artifacts. |
+| **Script in a link.** `javascript:`, `data:`, `vbscript:` and `file:` links run code or open a page built into the link. | Link scheme. An indicator with the URL. |
+| **Credential harvesting in the message.** An HTML form asks for a password inside the email itself. | Forms and password fields. An indicator with the address the form sends data to. |
+| **Hidden text.** Text hidden with styles fools filters: extra harmless words, or brand names the reader does not see. | Elements hidden with `display:none`, `visibility:hidden`, `font-size:0`, `opacity:0` or the `hidden` attribute. An indicator with the hidden text; urgency and request phrases are searched only in the visible text. |
+| **Relative links with `<base href>`.** The domain is written once in `<base href>` and links look like `login` or `/path`. | Relative links are completed with `<base href>` and checked as full addresses. |
+| **Image or QR code instead of text** (quishing). Text and links inside an image are invisible to filters. | Images in the HTML (tracking pixels left out) with fewer than 30 words of text. An indicator that the message is mostly images and their content was not analyzed. |
+| **Pressure.** Urgency and threats (`urgent`, `срочно`, `терміново`, `דחוף`, `عاجل`) push the reader to act without thinking. | Urgency phrases from `data/urgency/` in five languages. An indicator with the phrases found, per language. |
+| **Requests for money, data or a call.** Business email compromise, gift card scams and callback phishing ask to pay, change bank details, buy gift cards, enter a password or call a number. | Request phrases from `data/requests/` in five languages (`wire transfer`, `смена реквизитов`, `call this number`…). An indicator with the phrases found, per language. |
+| **Malware in attachments.** Programs, scripts, shortcuts and macro documents run code when opened. | Attachment extensions from `data/risky_extensions.txt` (`.exe`, `.js`, `.lnk`, `.docm`…). An indicator with the file name; all attachment names are in the artifacts. |
+| **Containers that slip past filters.** Archives and disk images hide the real file; HTML and SVG files carry phishing pages and smuggled files; OneNote files embed scripts. | Extensions from `data/suspicious_extensions.txt` (`.zip`, `.iso`, `.html`, `.svg`, `.one`…). An indicator with the file name. |
+| **Disguised file names.** A text-direction override shows `photo\u202Egnp.js` as `photosj.png`; trailing spaces and dots (`invoice.exe .`) or a double extension (`invoice.pdf.exe`) hide the real type. | Attachment names normalized the way they are saved on disk, then checked for direction overrides, hidden or trailing characters and the real extension. An indicator with the name, invisible characters shown as escapes. |
+| **Fake extension.** A program or archive renamed to `invoice.pdf`. | Real file type found from the first bytes of the attachment (read in memory, never saved or opened), compared with the extension in the name. An indicator naming the real type. |
+| **Oversized content.** Huge messages, thousands of links or MIME parts can make an analyzer give up. | Limits on file size, text size, links, link length and MIME parts. Content beyond a limit is reported as not analyzed, and such a message is never reported as clean. |
 
 The phrase, brand, shortener and extension lists are plain-text files in `phishing_checker/data/` and can be edited without changing the code.
 
