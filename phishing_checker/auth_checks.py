@@ -4,7 +4,7 @@ from typing import Any
 AUTH_METHODS = ("spf", "dkim", "dmarc")
 
 # Non-standard result names some servers write, mapped to their standard name.
-# Unknown results are kept as-is; the analysis treats them as soft indicators.
+# Unknown results are kept as-is and reported like any result other than "pass".
 _RESULT_ALIASES = {"hardfail": "fail"}
 
 _RESINFO_RE = re.compile(r"^\s*(spf|dkim|dmarc)\s*=\s*([a-z]+)", re.IGNORECASE)

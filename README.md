@@ -1,30 +1,19 @@
 # Phishing Email Analyzer
 
-A command-line tool for triaging suspicious `.eml` files. It checks each message for phishing indicators and writes a report for a SOC analyst: the indicators found and the message's links, domains, IPs and attachments. It does not give a verdict: the decision stays with the analyst.
+A command-line tool for triaging suspicious `.eml` files. It checks a message for known phishing indicators, collects the artifacts from it and writes a report for a SOC analyst as a text file and a PDF. Several messages can be checked in one run. Phrase and brand checks work in five languages: English, Russian, Ukrainian, Hebrew and Arabic.
 
 ## How it works
 
-1. **Read.** `.eml` files are collected from the given files and folders (folders are searched recursively). A file larger than the size limit is not analyzed and is listed in the report as `not analyzed`.
-2. **Parse.** The message is parsed with Python's `email` package. The tool extracts:
-   - the headers: `From`, `Reply-To`, subject, date, SPF/DKIM/DMARC results and the IP of the sending server;
-   - the text of `text/plain` and `text/html` parts, with text hidden by HTML styles kept apart;
-   - links from the text, `<a>`, `<area>`, `<form action>`, frames and `<meta>` refresh. Relative links are completed with `<base href>`, links rewritten by Microsoft Safe Links or Proofpoint are restored to the original address, and the address inside a redirect (`google.com/url?q=...`) is extracted too;
-   - forms, password fields and images;
-   - attachment names and the real file type of each attachment, found from its first bytes. Attachments are read in memory only, never saved or opened.
-3. **Check.** The checks listed below run on the headers, links, HTML, text and attachments.
-4. **Report.** Each finding becomes an indicator, marked with the MITRE ATT&CK technique it matches. A message is `clean` only when no indicator is found.
+1. **Read.** `.eml` files are collected from the given files and folders (folders are searched recursively). A file larger than the size limit is not analyzed.
+2. **Parse.** The message is parsed with Python's `email` package into headers, text, HTML, links and attachments. Text hidden by HTML styles is kept apart, links rewritten by Safe Links or Proofpoint are restored, and the address inside a redirect is extracted. The real type of each attachment is found from its first bytes; attachments are read in memory only, never saved or opened.
+3. **Check.** The checks from the table below run on the parsed message. Domains are compared by organization (`mail.bank.com` and `bank.com` are one organization) using a local copy of the Public Suffix List. No network access is used.
+4. **Report.** Each finding becomes an indicator marked with its MITRE ATT&CK technique. A message is `clean` only when no indicator is found.
 
-Domains are compared by organization (`mail.bank.com` and `bank.com` are the same organization) using the Public Suffix List in `phishing_checker/data/public_suffix_list.dat`. The analysis needs no network access.
+## Report
 
-### Languages
+For each message the report shows the result, the indicators with their ATT&CK techniques, and the artifacts: subject, `From` and `Reply-To` with their domains, sending server IP, SPF/DKIM/DMARC results, links, link domains, IPs in links and attachment names. A report for several files starts with a summary of all messages. URLs, domains and IPs are defanged (`hxxp://10[.]0[.]0[.]1/`), and invisible characters are shown as escapes (`\u202E`). In the PDF, Hebrew and Arabic are written right to left.
 
-Messages in five languages are taken into account: **English, Russian, Ukrainian, Hebrew and Arabic**.
-
-- **Phrases.** Urgency phrases (`phishing_checker/data/urgency/`) and requests for money, data or a call (`phishing_checker/data/requests/`) are listed per language in `<language>.txt` files, and every message is checked against all lists. To check another language, add a `<language>.txt` file to these folders. The Hebrew and Arabic lists have not been reviewed by native speakers: extend or replace them with your own phrases.
-- **Matching.** Words are compared whole, without case or diacritics (Hebrew niqqud, Arabic harakat, `ё` = `е`). Arabic-Indic digits equal Western digits (`٢٤` = `24`). A trailing `*` matches any ending (`заблокир*` matches `заблокирована`). Hebrew and Arabic prefixes written together with a word (`ו`, `ה`, `ال`, `و`…) are ignored, and invisible characters inside a word cannot hide it.
-- **Encodings.** When a message part has no charset or a wrong one, the encoding is detected from its bytes (for example windows-1251, windows-1255 or windows-1256).
-- **Brands.** Brands in the sender's display name are recognized in English, Russian and Hebrew, Israeli banks and services included (`phishing_checker/data/brands.txt`).
-- **PDF report.** Hebrew and Arabic are written right to left with joined Arabic letters, and numbers inside them stay in place.
+Examples for the three sample messages: [`examples/example_report.txt`](examples/example_report.txt) and [`examples/example_report.pdf`](examples/example_report.pdf).
 
 ## Checks
 
@@ -68,15 +57,7 @@ Messages in five languages are taken into account: **English, Russian, Ukrainian
 | Extension does not match the real file type found from the first bytes | The file name and its real type | T1036.008 Masquerade File Type |
 | Part of the message not analyzed because a limit was exceeded | The exceeded limit and the option that raises it | No technique |
 
-The phrase, brand, shortener and extension lists are plain-text files in `phishing_checker/data/` and can be edited without changing the code.
-
-## Report
-
-The report lists for each message its result, the indicators found (each with the URL, domain, IP or file name it refers to and its ATT&CK technique), and the artifacts: subject, `From` and `Reply-To` with their domains, sending server IP, SPF/DKIM/DMARC results, links, link domains, IP addresses in links and attachment names. A report for several files starts with a summary of all messages. The report is always written as a text file, and with `--pdf` also as a PDF. Everything taken from an email is made safe to read: URLs, domains and IPs are defanged (`hxxp://10[.]0[.]0[.]1/`), and invisible characters are shown as escapes (`\u202E`).
-
-Example reports for the three sample messages (`sample.eml`, `sample_clean.eml` and the multilingual `sample_multilang.eml`) are in [`examples/example_report.txt`](examples/example_report.txt) and [`examples/example_report.pdf`](examples/example_report.pdf).
-
-## Usage
+## Installation and usage
 
 Python 3.11 or newer is required; the tool was developed and tested with Python 3.15. Install it in a virtual environment, with the pinned dependencies from the lock file:
 
@@ -104,13 +85,39 @@ The example reports were generated with:
 phishing-check sample.eml sample_clean.eml sample_multilang.eml --pdf --output examples/example_report
 ```
 
-To update the Public Suffix List, download it again from the official site; its version is on the `// VERSION:` line at the top of the file:
+### Phrase and brand lists
+
+The lists the checks use are plain-text files in `phishing_checker/data/`. They can be edited, and new languages added, without changing the code:
+
+| File | Contents |
+|---|---|
+| `urgency/<language>.txt` | Urgency and pressure phrases |
+| `requests/<language>.txt` | Requests for money, bank details, a password or a phone call |
+| `brands.txt` | Brands in English, Russian and Hebrew with the domains they send from (`Brand name: domain domain ...`) |
+| `short_url_hosts.txt` | URL shorteners |
+| `risky_extensions.txt`, `suspicious_extensions.txt` | Attachment extensions that run code or are often used in phishing |
+
+There are phrase lists for English (`en`), Russian (`ru`), Ukrainian (`uk`), Hebrew (`he`) and Arabic (`ar`); every message is checked against all of them. To check another language, add a `<language>.txt` file to `urgency/` and `requests/`. The Hebrew and Arabic lists have not been reviewed by native speakers: extend or replace them with your own phrases.
+
+Rules for the phrase files:
+
+- one phrase per line, lines starting with `#` are comments;
+- words are compared whole, without case or diacritics (Hebrew niqqud, Arabic harakat, `ё` = `е`), and Arabic-Indic digits equal Western digits;
+- a trailing `*` matches any ending (`заблокир*` matches `заблокирована`);
+- Hebrew and Arabic prefixes written together with a word (`ו`, `ה`, `ال`, `و`…) are matched automatically.
+
+When a message part has no charset or a wrong one, its encoding is detected from the bytes (for example windows-1251, windows-1255 or windows-1256).
+
+### Public Suffix List
+
+To update the list, download it again from the official site; its version is on the `// VERSION:` line at the top of the file:
 
 ```bash
 curl -o phishing_checker/data/public_suffix_list.dat https://publicsuffix.org/list/public_suffix_list.dat
 ```
 
-To run the tests:
+### Tests
+
 
 ```bash
 pip install --require-hashes -r requirements-dev.lock

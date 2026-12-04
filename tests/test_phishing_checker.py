@@ -339,7 +339,6 @@ def test_clean_report_says_the_message_is_clean_and_lists_artifacts():
 
     assert "Result: clean - no indicators found" in report
     assert "- None: every check passed, the message is clean." in report
-    assert "Hard:" not in report
     assert "Artifacts:" in report
     assert "Links (2):\n- hxxps://github[.]com/dashboard" in report
     assert "Link domains (1):\n- github[.]com" in report

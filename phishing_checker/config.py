@@ -48,9 +48,9 @@ URGENCY_KEYWORDS = _load_phrases("urgency")
 REQUEST_PHRASES = _load_phrases("requests")
 # Brands often named in the From display name, with their own domains.
 BRANDS = _load_brands("brands.txt")
-# Hard signal: files that run code when opened.
+# Files that run code when opened.
 RISKY_EXTENSIONS = _load_extensions("risky_extensions.txt")
-# Medium signal: containers and web pages that are common in phishing but also in normal mail.
+# Containers and web pages that are common in phishing but also in normal mail.
 SUSPICIOUS_EXTENSIONS = _load_extensions("suspicious_extensions.txt") - RISKY_EXTENSIONS
 SHORT_URL_HOSTS = set(_load_rule_list("short_url_hosts.txt"))
 # Public Suffix List from https://publicsuffix.org/list/public_suffix_list.dat, used to find organizational domains.
