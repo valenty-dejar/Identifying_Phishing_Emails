@@ -59,7 +59,7 @@ Examples for the three sample messages: [`examples/example_report.txt`](examples
 
 ## Installation and usage
 
-Python 3.11 or newer is required; the tool was developed and tested with Python 3.15. Install it in a virtual environment, with the pinned dependencies from the lock file:
+Python 3.11 or newer is required. Install it in a virtual environment, with the pinned dependencies from the lock file:
 
 ```bash
 python3 -m venv .venv
@@ -124,5 +124,3 @@ pip install --require-hashes -r requirements-dev.lock
 pip install --no-deps -e .
 python -m pytest -q
 ```
-
-Tests never use the network. To change dependencies, edit `requirements.in` or `requirements-dev.in` and regenerate the lock files with the `pip-tools` command at the top of each file.
