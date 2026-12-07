@@ -95,7 +95,7 @@ def test_analyze_email_marks_each_indicator_with_a_technique():
     assert result["status"] == "indicators"
     assert lines_for(result, "T1684.002") == ["SPF failed"]
     assert any("Urgency keywords" in item for item in lines_for(result, "T1684"))
-    assert any("different domain" in item for item in lines_for(result, "T1566.002"))
+    assert any("different domain" in item for item in lines_for(result, "~T1566.002"))
 
 
 def test_any_indicator_means_not_clean_and_there_is_no_verdict():
@@ -141,7 +141,7 @@ def test_sample_eml_indicators_match_their_techniques():
 
     assert result["status"] == "indicators"
     assert {"SPF failed", "DMARC failed"} <= set(lines_for(result, "T1684.002"))
-    assert lines_for(result, "T1684.001") == ["From and Reply-To domains do not match"]
+    assert lines_for(result, "~T1684.001") == ["From and Reply-To domains do not match"]
 
 
 def test_parse_authentication_results_header():
@@ -262,7 +262,7 @@ def test_registered_domain_handles_multi_label_suffixes():
         ("https://bit.ly/abc", "T1566.002"),
         ("ftp://files.example.net/a.zip", "T1566.002"),
         ("https://paypal-secure-login.ru/", "T1583.001"),
-        ("https://cdn.example.net/logo", "T1566.002"),
+        ("https://cdn.example.net/logo", "~T1566.002"),
         ("https://www.paypal.com/signin", None),
         ("https://help.paypal.com/", None),
         ("mailto:support@paypal.com", None),

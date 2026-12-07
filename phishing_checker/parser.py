@@ -89,16 +89,9 @@ def _is_pixel(image: Any) -> bool:
     return False
 
 
-# Strings of the page, one per line, like get_text(separator="\n", strip=True), without the strings for which skip() is true.
-def _page_text(soup: Any, skip: Any) -> str:
-    lines = []
-    for string in soup.strings:
-        if skip(string):
-            continue
-        line = string.strip()
-        if line:
-            lines.append(line)
-    return "\n".join(lines)
+# Strings joined one per line, empty ones left out, like get_text(separator="\n", strip=True).
+def _lines(strings: list[str]) -> str:
+    return "\n".join(line for line in (string.strip() for string in strings) if line)
 
 
 # Parse one HTML part once and collect:
@@ -147,29 +140,52 @@ def analyze_html(html_content: str) -> dict[str, Any]:
             if match:
                 links.append(resolve(match.group(1)))
 
-    for tag in soup.find_all("a"):
-        href = _attribute(tag, "href")
-        text = tag.get_text(" ", strip=True)
-        if href and text:
-            result["anchors"].append((text, resolve(href)))
+    
+    hidden_ids: set[int] = set()  # tags that are hidden or inside a hidden tag
+    link_of: dict[int, Any] = {}  # tag -> innermost <a href> around it, or None
+    link_strings: dict[int, list[str]] = {}
+    outermost_hidden, link_tags = [], []
+    for tag in soup.find_all(True):
+        parent_hidden = id(tag.parent) in hidden_ids
+        if parent_hidden or _is_hidden(tag):
+            hidden_ids.add(id(tag))
+            if not parent_hidden:
+                outermost_hidden.append(tag)
+        if tag.name == "a" and _attribute(tag, "href"):
+            link_of[id(tag)] = tag
+            link_strings[id(tag)] = []
+            link_tags.append(tag)
+        else:
+            link_of[id(tag)] = link_of.get(id(tag.parent))
 
-    hidden = [tag for tag in soup.find_all(True) if _is_hidden(tag)]
-    hidden_ids = {id(tag) for tag in hidden}
-    for tag in hidden:
-        if not any(id(parent) in hidden_ids for parent in tag.parents):  # the outermost hidden element only
-            text = tag.get_text(" ", strip=True)
-            if re.search(r"\w", text):
-                result["hidden_text"].append(text)
+    visible, outside_links = [], []
+    for string in soup.strings:
+        parent = id(string.parent)
+        link = link_of.get(parent)
+        if link is not None:
+            link_strings[id(link)].append(string)
+        else:
+            outside_links.append(string)
+        if parent not in hidden_ids:
+            visible.append(string)
+
+    # The text of a link is the text inside it, nested links left out, as a browser shows it.
+    for tag in link_tags:
+        text = " ".join(piece.strip() for piece in link_strings[id(tag)] if piece.strip())
+        if text:
+            result["anchors"].append((text, resolve(_attribute(tag, "href"))))
+
+    for tag in outermost_hidden:
+        text = tag.get_text(" ", strip=True)
+        if re.search(r"\w", text):
+            result["hidden_text"].append(text)
 
     result["images"] = sum(1 for image in soup.find_all("img") if _attribute(image, "src") and not _is_pixel(image))
     result["forms"] = [resolve(_attribute(form, "action")) for form in soup.find_all("form")]
     result["password_field"] = soup.find("input", attrs={"type": _PASSWORD_TYPE_RE}) is not None
     result["links"] = list(dict.fromkeys(links))
-    in_hidden = (lambda string: any(id(parent) in hidden_ids for parent in string.parents)) if hidden_ids else (lambda string: False)
-    result["text"] = normalize_text(_page_text(soup, in_hidden))
-    result["text_urls"] = extract_urls(
-        _page_text(soup, lambda string: any(parent.name == "a" and _attribute(parent, "href") for parent in string.parents))
-    )
+    result["text"] = normalize_text(_lines(visible))
+    result["text_urls"] = extract_urls(_lines(outside_links))
     return result
 
 # MIME parts to analyze: at most limits.max_mime_parts, the excess is reported.

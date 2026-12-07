@@ -95,11 +95,11 @@ def test_double_extension_is_reported():
         ("invoice.iso", "T1566.001"),
         ("Statement.IMG", "T1566.001"),
         ("notes.one", "T1566.001"),
-        ("secure_message.html", "T1027.006"),
-        ("fax.svg", "T1027.017"),
+        ("secure_message.html", "~T1027.006"),
+        ("fax.svg", "~T1027.017"),
         ("docs.7z", "T1566.001"),
         ("archive.zip ", "T1566.001"),
-        ("invoice.pdf.htm", "T1027.006"),
+        ("invoice.pdf.htm", "~T1027.006"),
     ],
 )
 def test_suspicious_attachment_names_are_detected(name, technique):
@@ -376,8 +376,8 @@ def test_long_values_are_truncated_in_report():
     report = _report_for(raw)
     line = next(line for line in report.splitlines() if "Abnormally long URL" in line)
 
-    assert len(line) < 400
-    assert line.endswith(" chars] | T1566.002 Spearphishing Link")
+    assert len(line.split(" | ")[0]) < 400
+    assert line.endswith(" chars] | ~ no exact technique, may be part of T1566.002 Spearphishing Link")
     assert "data[:]text/html;base64,AAAA" in line
 
 
@@ -585,7 +585,7 @@ def _html_email(html: str, sender: str = "news@bank.com") -> str:
     return f"From: {sender}\nSubject: hi\nContent-Type: text/html; charset=utf-8\n\n{html}\n"
 
 
-def test_link_text_showing_another_domain_is_medium():
+def test_link_text_showing_another_domain_is_reported():
     parsed = parse_email(_html_email('<a href="https://evil.ru/x">https://bank.com/login</a>'))
     result = analyze_email(parsed)
 
@@ -675,3 +675,25 @@ def test_html_part_is_parsed_once(monkeypatch):
     parse_email(_html_email('<p>Hello <a href="https://bank.com/">bank.com</a></p>'))
 
     assert len(calls) == 1
+
+
+def test_text_of_a_nested_link_is_not_added_to_the_outer_link():
+    html = '<a href="https://evil.ru/x">https://bank.com/login <a href="https://bank.com/help">help</a></a>'
+    parsed = parse_email(_html_email(html))
+
+    assert ("https://bank.com/login", "https://evil.ru/x") in parsed["anchors"]
+    assert "Link text shows bank[.]com but the link opens another domain: hxxps://evil[.]ru/x" in all_lines(analyze_email(parsed))
+
+
+# --- Deeply nested HTML ---
+
+@pytest.mark.parametrize("tag", ["<div>x ", "<div style='display:none'>x ", '<a href="https://site.example/">x '])
+def test_deeply_nested_html_is_analyzed_in_linear_time(tag):
+    import time
+
+    raw = _html_email(tag * 50_000)
+    started = time.perf_counter()
+
+    analyze_email(parse_email(raw))
+
+    assert time.perf_counter() - started < 5  # tens of seconds when every tag walks up to the root

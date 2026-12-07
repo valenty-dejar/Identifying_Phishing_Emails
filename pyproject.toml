@@ -1,7 +1,7 @@
 [project]
 name = "phishing-email-analyzer"
 version = "0.1.0"
-description = "Triage of suspicious .eml messages: phishing indicators by severity and message artifacts"
+description = "Triage of suspicious .eml messages: phishing indicators with MITRE ATT&CK techniques and message artifacts"
 readme = "README.md"
 requires-python = ">=3.11"
 # Version ranges for direct dependencies. Exact pinned versions with hashes

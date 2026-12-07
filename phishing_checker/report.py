@@ -61,16 +61,20 @@ def _signal_text(signal: dict) -> str:
 # Indicators sorted by ATT&CK technique, those without a technique last:
 # [{"technique": "T1566.002 Spearphishing Link", "text": "URL points to..."}, ...].
 def _indicators(result: dict) -> list:
-    signals = sorted(result.get("signals") or [], key=lambda signal: (not signal.get("technique"), signal.get("technique", "")))
+    signals = sorted(
+        result.get("signals") or [],
+        key=lambda signal: (not signal.get("technique"), signal.get("technique", "").lstrip("~")),
+    )
     return [
         {"technique": technique_label(signal.get("technique", "")), "text": _signal_text(signal)}
         for signal in signals
     ]
 
 
-# ATT&CK techniques the indicators of a message match, sorted: ["T1566.002", "T1684.002"].
+# ATT&CK techniques the indicators of a message match, sorted: ["~T1027", "T1566.002", "T1684.002"].
 def _techniques(result: dict) -> list:
-    return sorted({signal["technique"] for signal in result.get("signals") or [] if signal.get("technique")})
+    techniques = {signal["technique"] for signal in result.get("signals") or [] if signal.get("technique")}
+    return sorted(techniques, key=lambda technique: technique.lstrip("~"))
 
 
 # "3 indicators: T1566.002, T1684.002" for the list of messages in a report for several files.

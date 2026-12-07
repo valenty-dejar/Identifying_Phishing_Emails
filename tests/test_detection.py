@@ -213,6 +213,14 @@ def test_every_technique_used_in_the_code_has_a_name():
     from phishing_checker.techniques import TECHNIQUES
 
     source = "".join(path.read_text(encoding="utf-8") for path in (PROJECT_ROOT / "phishing_checker").glob("*.py"))
-    used = set(re.findall(r'"(T1\d{3}(?:\.\d{3})?)"', source))
+    used = set(re.findall(r'"~?(T1\d{3}(?:\.\d{3})?)"', source))
 
     assert used and used <= set(TECHNIQUES)
+
+
+def test_technique_that_matches_only_in_part_is_labeled_so():
+    from phishing_checker.techniques import technique_label
+
+    assert technique_label("T1027") == "T1027 Obfuscated Files or Information"
+    assert technique_label("~T1027") == "~ no exact technique, may be part of T1027 Obfuscated Files or Information"
+    assert technique_label("") == "No technique"

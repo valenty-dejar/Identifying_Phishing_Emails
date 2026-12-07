@@ -59,9 +59,9 @@ def find_risky_attachments(attachments: list[str]) -> list[tuple[str, str, str]]
             continue
         suspicious = _matched_extension(lower_name, SUSPICIOUS_EXTENSIONS)
         if suspicious in _HTML_EXTENSIONS:
-            found.append(("T1027.006", "Attachment is a web page", shown))
+            found.append(("~T1027.006", "Attachment is a web page", shown))
         elif suspicious == ".svg":
-            found.append(("T1027.017", "Attachment is an SVG image, which can contain a script", shown))
+            found.append(("~T1027.017", "Attachment is an SVG image, which can contain a script", shown))
         elif suspicious:
             found.append(("T1566.001", "Attachment type often used in phishing", shown))
     return found
@@ -161,7 +161,7 @@ def content_type_of(data: bytes) -> str:
             if file_type == "exe" and not _has_pe_header(data):
                 continue
             return file_type
-    start = data[:1024].decode("latin-1").lstrip("﻿\xef\xbb\xbf \t\r\n").lower()
+    start = data[:1024].decode("latin-1").lstrip("\xef\xbb\xbf \t\r\n").lower()
     if start.startswith(("<!doctype html", "<html")):
         return "html"
     if start.startswith("<svg") or (start.startswith("<?xml") and "<svg" in start):

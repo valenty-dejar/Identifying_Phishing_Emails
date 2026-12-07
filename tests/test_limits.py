@@ -167,7 +167,7 @@ def test_overlong_url_is_not_analyzed_but_flagged():
     result = analyze_email(email, limits=AnalysisLimits(max_url_length=50))
 
     assert not any("raw IP" in line for line in all_lines(result))
-    assert any(item.startswith("Abnormally long URL was not analyzed") for item in lines_for(result, "T1566.002"))
+    assert any(item.startswith("Abnormally long URL was not analyzed") for item in lines_for(result, "~T1566.002"))
     assert _limit(result, "max_url_length")["action"] == "1 link(s) longer than the limit were not analyzed"
 
 

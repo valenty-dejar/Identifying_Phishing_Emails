@@ -76,7 +76,7 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
     signal_summary: list[str] = []
     exceeded: list[dict[str, Any]] = list(email_data.get("limits_exceeded", []))
 
-    # technique: the ATT&CK technique the indicator matches ("" for none).
+    # technique: the ATT&CK technique the indicator matches, "~T..." when it may only be part of it, "" for none.
     def add_signal(technique: str, message: str, indicator: str = "", kind: str = "text") -> None:
         # The indicator stays raw in result["signals"]; signal_summary shows it defanged.
         shown = format_indicator(indicator, kind)
@@ -92,7 +92,7 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
     auth = {method: str(email_data.get(method) or "missing").lower() for method in AUTH_METHODS}
     if all(result == "missing" for result in auth.values()):
         # Common for saved samples; it is a gap in evidence, not evidence of phishing.
-        add_signal("T1684.002", "No SPF/DKIM/DMARC results in headers")
+        add_signal("~T1684.002", "No SPF/DKIM/DMARC results in headers")
     else:
         for method, result in auth.items():
             if result != "pass":
@@ -130,7 +130,7 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
         add_signal("T1684.002", "Reply-To header cannot be parsed reliably", visible_name(reply_to_value))
 
     if check_reply_to_mismatch(from_value, reply_to_value):
-        add_signal("T1684.001", "From and Reply-To domains do not match")
+        add_signal("~T1684.001", "From and Reply-To domains do not match")
 
     # URL checks. Over-long URLs are not parsed.
     sender_domain = extract_domain(from_value)
@@ -138,7 +138,7 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
     for url in email_data.get("urls", []):
         if len(url) > limits.max_url_length:
             long_urls += 1
-            add_signal("T1566.002", "Abnormally long URL was not analyzed", url, "url")
+            add_signal("~T1566.002", "Abnormally long URL was not analyzed", url, "url")
             continue
         url_signal = classify_url(url, sender_domain)
         if url_signal:
@@ -174,12 +174,12 @@ def analyze_email(email_data: dict[str, Any], limits: AnalysisLimits = DEFAULT_L
     # Checks for text hidden in HTML styles
     hidden_text = email_data.get("hidden_text", [])
     if hidden_text:
-        add_signal("T1027", "HTML contains hidden text", " | ".join(hidden_text))
+        add_signal("~T1027", "HTML contains hidden text", " | ".join(hidden_text))
 
     # Check whether the message consists of images or a QR code.
     body_text = email_data.get("body_text", "")
     if email_data.get("image_count") and len(re.findall(r"\w+", body_text)) < MIN_TEXT_WORDS:
-        add_signal("T1027", "Message is mostly images: text or a QR code inside them was not analyzed")
+        add_signal("~T1027", "Message is mostly images: text or a QR code inside them was not analyzed")
 
     # Pressure and request phrases are common lures but not malicious by themselves.
     for language, phrases in find_urgency_phrases(body_text).items():

@@ -173,7 +173,7 @@ def classify_url(url: str, sender_domain: str = "") -> UrlSignal:
     if len(brand) >= MIN_BRAND_LABEL_LENGTH and brand in shown_host:
         return "T1583.001", f"URL uses the sender brand '{brand}' on a foreign domain", url
 
-    return "T1566.002", "URL points to a different domain than the sender", url
+    return "~T1566.002", "URL points to a different domain than the sender", url
 
 
 # Unicode-aware, so "аpple.com" with a Cyrillic "а" is read whole, not as "pple.com".

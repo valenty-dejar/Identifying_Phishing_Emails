@@ -5,8 +5,8 @@ With indicators: 2
 Clean: 1
 
 Emails with indicators:
-- sample.eml (7 indicators: T1566.002, T1684, T1684.001, T1684.002)
-- sample_multilang.eml (14 indicators: T1566.002, T1583.001, T1598, T1684, T1684.001, T1684.002)
+- sample.eml (7 indicators: T1566.002, T1684, ~T1684.001, T1684.002)
+- sample_multilang.eml (14 indicators: T1566.002, ~T1566.002, T1583.001, T1598, T1684, ~T1684.001, T1684.002)
 
 Clean emails:
 - sample_clean.eml
@@ -20,7 +20,7 @@ Detailed results:
   - URL points to a raw IP address: hxxp://10[.]0[.]0[.]1/login | T1566.002 Spearphishing Link
   - Urgency keywords found (en): URGENT, locked, immediately | T1684 Social Engineering
   - Request for payment, data or a call found (en): Verify your identity | T1684 Social Engineering
-  - From and Reply-To domains do not match | T1684.001 Impersonation
+  - From and Reply-To domains do not match | ~ no exact technique, may be part of T1684.001 Impersonation
   - SPF failed | T1684.002 Email Spoofing
   - DKIM result: none | T1684.002 Email Spoofing
   - DMARC failed | T1684.002 Email Spoofing
@@ -64,7 +64,7 @@ Detailed results:
 
   Indicators:
   - URL hides the IP address 192[.]168[.]1[.]1 in a numeric notation: hxxp://3232235777/login | T1566.002 Spearphishing Link
-  - URL points to a different domain than the sender: hxxps://collect[.]example/post | T1566.002 Spearphishing Link
+  - URL points to a different domain than the sender: hxxps://collect[.]example/post | ~ no exact technique, may be part of T1566.002 Spearphishing Link
   - URL imitates the sender domain secure-bank[.]example: hxxps://secure-bank[.]example[.]login-check[.]example/verify | T1583.001 Acquire Infrastructure: Domains
   - Email asks for a password in an HTML form | T1598 Phishing for Information
   - Email contains an HTML form that submits data to: hxxps://collect[.]example/post | T1598 Phishing for Information
@@ -73,7 +73,7 @@ Detailed results:
   - Urgency keywords found (ru): Срочно, заблокирована | T1684 Social Engineering
   - Urgency keywords found (uk): Терміново, заблоковано | T1684 Social Engineering
   - Urgency keywords found (en): Urgent, verify now, locked | T1684 Social Engineering
-  - From and Reply-To domains do not match | T1684.001 Impersonation
+  - From and Reply-To domains do not match | ~ no exact technique, may be part of T1684.001 Impersonation
   - SPF result: softfail | T1684.002 Email Spoofing
   - DKIM result: none | T1684.002 Email Spoofing
   - DMARC failed | T1684.002 Email Spoofing

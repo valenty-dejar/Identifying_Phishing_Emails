@@ -18,6 +18,11 @@ TECHNIQUES = {
 }
 
 
-# "T1566.002 Spearphishing Link"; "No technique" for an indicator that matches none (an exceeded limit).
+# "T1566.002 Spearphishing Link"; "~ no exact technique, may be part of T1027 Obfuscated Files or Information"
+# for "~T1027"; "No technique" for an indicator that matches none (an exceeded limit).
 def technique_label(technique: str) -> str:
-    return f"{technique} {TECHNIQUES[technique]}" if technique else "No technique"
+    if not technique:
+        return "No technique"
+    if technique.startswith("~"):
+        return f"~ no exact technique, may be part of {technique_label(technique[1:])}"
+    return f"{technique} {TECHNIQUES[technique]}"

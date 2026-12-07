@@ -22,10 +22,11 @@ Examples for the three sample messages: [`examples/example_report.txt`](examples
 | SPF result in the topmost `Authentication-Results` header (`Received-SPF` when it is missing) | The result; all results under `Authentication` in the artifacts | T1684.002 Email Spoofing |
 | DKIM result | The result | T1684.002 Email Spoofing |
 | DMARC result | The result | T1684.002 Email Spoofing |
+| No SPF, DKIM or DMARC results in the headers | Indicator | ~ no exact technique, may be part of T1684.002 Email Spoofing |
 | More than one `From` header | Indicator | T1684.002 Email Spoofing |
 | `From` missing, unparseable or with several addresses | The `From` header as written | T1684.002 Email Spoofing |
 | `Reply-To` unparseable | The `Reply-To` header as written | T1684.002 Email Spoofing |
-| `From` and `Reply-To` from different organizations | Indicator; both addresses with their domains in the artifacts | T1684.001 Impersonation |
+| `From` and `Reply-To` from different organizations | Indicator; both addresses with their domains in the artifacts | ~ no exact technique, may be part of T1684.001 Impersonation |
 | Domain in the display name differs from the address (`"security@bank.com" <x@evil.ru>`) | The domain shown | T1684.001 Impersonation |
 | Brand from `data/brands.txt` in the display name, address on another domain (`"PayPal Security" <x@gmail.com>`) | The brand and the real domain | T1684.001 Impersonation |
 | Invisible characters in `From` | Indicator; `From` in the artifacts with these characters shown as escapes (`\u202E`) | T1027.018 Invisible Unicode |
@@ -37,25 +38,28 @@ Examples for the three sample messages: [`examples/example_report.txt`](examples
 | User name or fake domain before `@` (`https://bank.com@evil.ru/`) | The URL | T1566.002 Spearphishing Link |
 | URL shortener from `data/short_url_hosts.txt` | The URL | T1566.002 Spearphishing Link |
 | Script or unusual scheme (`javascript:`, `data:`, `vbscript:`, `file:`, `ftp:`) | The URL | T1566.002 Spearphishing Link |
-| Malformed or too long URL | The URL | T1566.002 Spearphishing Link |
+| Malformed URL | The URL | T1566.002 Spearphishing Link |
+| URL too long to analyze | The URL | ~ no exact technique, may be part of T1566.002 Spearphishing Link |
 | Redirect to another site (`google.com/url?q=https://evil.ru/`) | The address it leads to, also added to the links | T1566.002 Spearphishing Link |
 | Link text shows another domain than the link opens | The URL the link opens | T1566.002 Spearphishing Link |
-| Link to another domain than the sender's | The URL; all links, link domains and IPs in links in the artifacts | T1566.002 Spearphishing Link |
+| Link to another domain than the sender's | The URL; all links, link domains and IPs in links in the artifacts | ~ no exact technique, may be part of T1566.002 Spearphishing Link |
 | Password field in an HTML form | Indicator | T1598 Phishing for Information |
 | HTML form | The address the form sends data to | T1598 Phishing for Information |
-| Text hidden with `display:none`, `visibility:hidden`, `font-size:0`, `opacity:0` or the `hidden` attribute | The hidden text | T1027 Obfuscated Files or Information |
-| Message made mostly of images (fewer than 30 words of text) | Indicator | T1027 Obfuscated Files or Information |
+| Text hidden with `display:none`, `visibility:hidden`, `font-size:0`, `opacity:0` or the `hidden` attribute | The hidden text | ~ no exact technique, may be part of T1027 Obfuscated Files or Information |
+| Message made mostly of images (fewer than 30 words of text) | Indicator | ~ no exact technique, may be part of T1027 Obfuscated Files or Information |
 | Urgency phrases from `data/urgency/` in five languages | The phrases found, per language | T1684 Social Engineering |
 | Requests for a payment, bank details, gift cards, a password or a phone call from `data/requests/` in five languages | The phrases found, per language | T1684 Social Engineering |
 | Program, script, shortcut or macro file (`data/risky_extensions.txt`: `.exe`, `.js`, `.lnk`, `.docm`…) | The file name; all attachment names in the artifacts | T1566.001 Spearphishing Attachment |
 | Archive, disk image or OneNote file (`.zip`, `.iso`, `.one`…) | The file name | T1566.001 Spearphishing Attachment |
-| HTML attachment (`.html`, `.htm`…) | The file name | T1027.006 HTML Smuggling |
-| SVG attachment | The file name | T1027.017 SVG Smuggling |
+| HTML attachment (`.html`, `.htm`…) | The file name | ~ no exact technique, may be part of T1027.006 HTML Smuggling |
+| SVG attachment | The file name | ~ no exact technique, may be part of T1027.017 SVG Smuggling |
 | Text-direction override in an attachment name (`photo\u202Egnp.js` shown as `photosj.png`) | The name, override shown as an escape | T1036.002 Right-to-Left Override |
 | Document extension before a program extension (`invoice.pdf.exe`) | The file name | T1036.007 Double File Extension |
 | Hidden or trailing characters in an attachment name (`invoice.exe .`) | The name, invisible characters shown as escapes | T1036 Masquerading |
 | Extension does not match the real file type found from the first bytes | The file name and its real type | T1036.008 Masquerade File Type |
 | Part of the message not analyzed because a limit was exceeded | The exceeded limit and the option that raises it | No technique |
+
+`~ no exact technique, may be part of …` marks a check whose finding can be a sign of the technique but is not the technique itself.
 
 ## Installation and usage
 
